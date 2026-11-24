@@ -36,127 +36,258 @@ returnCode_t InitS15(pus15Env_t *pus15_env)
     if (pus15_env != NULL)
     {
         // Initialise the devices
-        return_value = DeviceOpen(&pus15_env->dev_pus15_index, DEVICE_TYPE_FILE, pus15_env->fil_pus15_index);
+        return_value = DeviceOpen(&pus15_env->dev_pus15, DEVICE_TYPE_FILE, pus15_env->fil_pus15);
         if (return_value == RET_SUCCESSFUL)
         {
-            return_value = DeviceOpen(&pus15_env->dev_pus15_data, DEVICE_TYPE_FILE, pus15_env->fil_pus15_data);
+            return_value = DeviceOpen(&pus15_env->dev_tm_retrieval, DEVICE_TYPE_BUFFER, TM_RETRIEVED);
             if (return_value == RET_SUCCESSFUL)
             {
-                return_value = DeviceOpen(&pus15_env->dev_tm_retrieval, DEVICE_TYPE_BUFFER, TM_RETRIEVED);
+                // Check if pus15 file is complete
+                return_value = DeviceIoctl(pus15_env->dev_pus15, IOCTL_FS_GET_SIZE, &file_size, sizeof(length_t));
                 if (return_value == RET_SUCCESSFUL)
                 {
-                    // Check if pus15 files are complete
-                    return_value = DeviceIoctl(pus15_env->dev_pus15_index, IOCTL_FS_GET_SIZE, &file_size, sizeof(length_t));
-                    if (return_value == RET_SUCCESSFUL)
+                    if (file_size == PUS15_TABLE_SIZE)
                     {
-                        if (file_size == PUS15_INDEX_TABLE_SIZE)
+                        // Pus15 file is complete
+                        return_value = RET_SUCCESSFUL;
+                    }
+                    else
+                    {
+                        // Pus15 file is incomplete
+                        return_value = ResetIndexAndData(pus15_env);
+                    }
+                }
+            }
+            else
+            {
+                // Pus15 file is incomplete
+                return_value = ResetIndexAndData(pus15_env);
+            }
+        }
+
+        if (return_value == RET_SUCCESSFUL)
+        {
+            pus15_env->status = PUS_INITIALIZED;
+        }
+        else
+        {
+            pus15_env->status = PUS_ERROR;
+        }
+    }
+    else
+    {
+        return_value = RET_INVALID_PARAM;
+    }
+
+    return return_value;
+}
+
+returnCode_t AccessPacketStoreInfo(pus15Env_t *pus15Env_t, deviceNo_t device, pus15PacketStoreInfo_t *packet_store_info, bool write)
+{
+    returnCode_t return_value = RET_SUCCESSFUL;
+
+    if (pus15Env_t != NULL && data != NULL)
+    {
+        // Acquire mutex for PUS15 files
+        return_value = AcquireMutex(PUS15_FILES_MUTEX);
+
+        if (return_value == RET_SUCCESSFUL)
+        {
+            // Set the read/write pointer to the beginning of the file
+            length_t offset = 0u;
+            return_value    = DeviceIoctl(device, IOCTL_FS_SEEK, &offset, sizeof(length_t));
+
+            if (return_value == RET_SUCCESSFUL)
+            {
+                if (write)
+                {
+                    // Write packet store info to file header
+                    return_value = DeviceWrite(device, (data_t)packet_store_info, sizeof(pus15PacketStoreInfo_t));
+                }
+                else
+                {
+                    // Read packet store info from file header
+                    return_value = DeviceRead(device, (data_t)packet_store_info, sizeof(pus15PacketStoreInfo_t));
+                }
+            }
+        }
+    }
+    else
+    {
+        return_value = RET_INVALID_PARAM;
+    }
+
+    ReleaseMutex(PUS15_FILES_MUTEX);
+    return return_value;
+}
+
+returnCode_t SetPacketStoreInfo(pus15Env_t *pus15Env_t, pus15PacketStoreInfo_t *packet_store_info)
+{
+    return AccessPacketStoreInfo(pus15Env_t, pus15Env_t->dev_pus15, packet_store_info, true);
+}
+
+returnCode_t GetPacketStoreInfo(pus15Env_t *pus15Env_t, pus15PacketStoreInfo_t *packet_store_info)
+{
+    return AccessPacketStoreInfo(pus15Env_t, pus15Env_t->dev_pus15, packet_store_info, false);
+}
+
+returnCode_t GetEntryAtIndex(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *entry, pus15Index_t data_index)
+{
+    returnCode_t return_value = RET_SUCCESSFUL;
+
+    // Check parameter(s)
+    if ((pus15_env != NULL) && (entry != NULL))
+    {
+        // Move the read/write pointer to the desired data field
+        length_t offset = sizeof(pus15PacketStoreInfo_t) + (data_index * sizeof(pus15PacketStoreEntry_t));
+        return_value    = DeviceIoctl(pus15_env->dev_pus15_data, IOCTL_FS_SEEK, &offset, sizeof(offset));
+        if (return_value == RET_SUCCESSFUL)
+        {
+            // Then read data in table
+            return_value = DeviceRead(pus15_env->dev_pus15_data, (data_t)entry, sizeof(pus15PacketStoreEntry_t));
+            if (return_value != RET_SUCCESSFUL)
+            {
+                return_value = RET_ERROR;
+            }
+        }
+        else
+        {
+            return_value = RET_ERROR;
+        }
+    }
+    else
+    {
+        return_value = RET_INVALID_PARAM;
+    }
+
+    return return_value;
+}
+
+returnCode_t SetEntryAtIndex(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *entry, pus15Index_t data_index)
+{
+    returnCode_t return_value = RET_SUCCESSFUL;
+
+    // Check parameter(s)
+    if ((pus15_env != NULL) && (entry != NULL))
+    {
+        // Move the read/write pointer to the desired data field
+        length_t offset      = sizeof(pus15PacketStoreInfo_t) + (data_index * sizeof(pus15PacketStoreEntry_t));
+        returnCode_t test_fs = DeviceIoctl(pus15_env->dev_pus15_data, IOCTL_FS_SEEK, &offset, sizeof(offset));
+        if (test_fs == RET_SUCCESSFUL)
+        {
+            // Then write data in table
+            test_fs = DeviceWrite(pus15_env->dev_pus15_data, (data_t)entry, sizeof(pus15PacketStoreEntry_t));
+            if (test_fs != RET_SUCCESSFUL)
+            {
+                return_value = RET_ERROR;
+            }
+        }
+        else
+        {
+            return_value = RET_ERROR;
+        }
+    }
+    else
+    {
+        return_value = RET_INVALID_PARAM;
+    }
+
+    return return_value;
+}
+
+returnCode_t AllocateDataSlot(pus15Env_t *pus15_env, pus15PacketStoreInfo_t *index_info, pus15Index_t *data_index)
+{
+    returnCode_t return_value = RET_SUCCESSFUL;
+
+    if ((pus15_env != NULL) && (data_index != NULL))
+    {
+        pus15PacketStoreInfo_t packet_store_info = { 0 };
+        return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
+
+        if (return_value == RET_SUCCESSFUL)
+        {
+            pus15Index_t current_write_index = packet_store_info.write_index;
+
+            // Check if the packet store is full
+            if (packet_store_info.nb_data < PUS15_MAXIMUM_PACKET_STORE_LENGTH)
+            {
+                // Packet store is not full, we can look for the next available slot
+                pus15PacketStoreEntry_t packet_store_entry = { 0 };
+                return_value                               = GetEntryAtIndex(pus15_env, &packet_store_entry, current_write_index);
+
+                if (return_value == RET_SUCCESSFUL)
+                {
+                    // Find a new slot if current slot is not available (PUS15_ENTRY_STATUS_UNAVAILABLE)
+                    // while avoiding infinite loops by checking if we have looped back to the original write index
+                    while ((return_value == RET_SUCCESSFUL) && (packet_store_entry.status == PUS15_ENTRY_STATUS_UNAVAILABLE)
+                           && (current_write_index != packet_store_info.write_index))
+                    {
+                        if (current_write_index == PUS15_MAXIMUM_PACKET_STORE_LENGTH)
                         {
-                            return_value = DeviceIoctl(pus15_env->dev_pus15_data, IOCTL_FS_GET_SIZE, &file_size, sizeof(length_t));
-                            if (return_value == RET_SUCCESSFUL)
-                            {
-                                if (file_size == PUS15_DATA_TABLE_SIZE)
-                                {
-                                    // Pus15 files are complete
-                                    return_value = RET_SUCCESSFUL;
-
-                                    // Set the read/write pointer to the beginning of the file
-                                    length_t offset = 0u;
-                                    return_value    = DeviceIoctl(pus15_env->dev_pus15_index, IOCTL_FS_SEEK, &offset, sizeof(length_t));
-
-                                    if (return_value == RET_SUCCESSFUL)
-                                    {
-                                        // Read packet store info from index file header
-                                        pus15PacketStoreIndexInfo_t packet_store_info = { 0 };
-                                        return_value =
-                                            DeviceRead(pus15_env->dev_pus15_index, (data_t)&packet_store_info, sizeof(pus15PacketStoreIndexInfo_t));
-
-                                        if (return_value == RET_SUCCESSFUL)
-                                        {
-                                            pus15_env->packet_store.packet_store_info = packet_store_info;
-                                        }
-                                    }
-                                }
-                                else
-                                {
-                                    // Pus15 files are incomplete
-                                    return_value = ResetIndexAndData(pus15_env);
-                                }
-                            }
+                            current_write_index = 0u;
                         }
                         else
                         {
-                            // Pus15 files are incomplete
-                            return_value = ResetIndexAndData(pus15_env);
+                            current_write_index++;
                         }
+                        return_value = GetEntryAtIndex(pus15_env, &packet_store_entry, current_write_index);
+                    }
+                }
+            }
+            else
+            {
+                // Packet store is full, we need to check the type of packet store
+                if ((current_write_index != packet_store_info.write_index) && (packet_store_entry.status == PUS15_DATA_AVAILABLE))
+                {
+                    if (index_info->type == PUS15_PACKET_STORE_TYPE_BOUNDED)
+                    {
+                        // In bounded mode, if the packet store is full, return an error
+                        return_value = RET_NOT_AVAILABLE;
+                    }
+                    else if (index_info->type == PUS15_PACKET_STORE_TYPE_CIRCULAR)
+                    {
+                        // In circular mode, overwrite the oldest entry
+                        current_write_index = index_info->oldest_entry_index;
                     }
                 }
             }
 
             if (return_value == RET_SUCCESSFUL)
             {
-                pus15_env->status = PUS_INITIALIZED;
-            }
-            else
-            {
-                pus15_env->status = PUS_ERROR;
-            }
-        }
-        else
-        {
-            return_value = RET_INVALID_PARAM;
-        }
+                // We got a valid slot, return the index
+                *data_index = current_write_index;
 
-        return return_value;
+                // Update the packet store info with the new write index and increment the number of entries
+                packet_store_info.write_index = current_write_index;
+                packet_store_info.nb_entries++;
+                return_value = SetPacketStoreInfo(pus15_env, &packet_store_info);
+            }
+        }
     }
-}
-
-returnCode_t GetPacketStoreInfo(pus15Env_t *pus15Env_t, pus15PacketStoreIndexInfo_t *packet_store_info)
-{
-    returnCode_t return_value = RET_SUCCESSFUL;
-
-    // Acquire mutex for PUS15 files
-    return_value = AcquireMutex(PUS15_FILES_MUTEX);
-
-    if (return_value == RET_SUCCESSFUL)
+    else
     {
-        // Set the read/write pointer to the beginning of the file
-        length_t offset = 0u;
-        return_value    = DeviceIoctl(pus15Env_t->dev_pus15_index, IOCTL_FS_SEEK, &offset, sizeof(length_t));
-
-        if (return_value == RET_SUCCESSFUL)
-        {
-            // Read packet store info from index file header
-            return_value = DeviceRead(pus15Env_t->dev_pus15_index, (data_t)packet_store_info, sizeof(pus15PacketStoreIndexInfo_t));
-        }
+        return_value = RET_INVALID_PARAM;
     }
 
-    ReleaseMutex(PUS15_FILES_MUTEX);
     return return_value;
 }
 
-//? Might be redundant with get, factorize?
-returnCode_t SetPacketStoreInfo(pus15Env_t *pus15Env_t, pus15PacketStoreIndexInfo_t *packet_store_info)
+// pseudo code for insertion in linked list by timestamp
+// start at oldest_entry_index,
+returnCode_t InsertEntryInLinkedList(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *new_entry, pus15Index_t *new_entry_index)
 {
-    returnCode_t return_value = RET_SUCCESSFUL;
+    returnCode_t return_value                = RET_SUCCESSFUL;
+    pus15PacketStoreInfo_t packet_store_info = { 0 };
+    return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
 
-    // Acquire mutex for PUS15 files
-    return_value = AcquireMutex(PUS15_FILES_MUTEX);
+    pus15Index_t previous_index = new_entry_index;
+    pus15Index_t current_index  = packet_store_info.oldest_entry_index;
 
-    if (return_value == RET_SUCCESSFUL)
-    {
-        // Set the read/write pointer to the beginning of the file
-        length_t offset = 0u;
-        return_value    = DeviceIoctl(pus15Env_t->dev_pus15_index, IOCTL_FS_SEEK, &offset, sizeof(length_t));
+    pus15PacketStoreEntry_t current_entry = { 0 };
 
-        if (return_value == RET_SUCCESSFUL)
-        {
-            // Write packet store info to index file header
-            return_value = DeviceWrite(pus15Env_t->dev_pus15_index, (data_t)packet_store_info, sizeof(pus15PacketStoreIndexInfo_t));
-        }
-    }
+    return_value = GetEntryAtIndex(pus15_env, &current_entry, current_index);
 
-    ReleaseMutex(PUS15_FILES_MUTEX);
-    return return_value;
+    // TODO Traverse the linked list to find the correct position based on timestamp
 }
 
 returnCode_t AddTmToPacketStore(pus15Env_t *pus15_env, pusTM_t *tm)
@@ -167,33 +298,30 @@ returnCode_t AddTmToPacketStore(pus15Env_t *pus15_env, pusTM_t *tm)
     {
         if (pus15_env->status == PUS_INITIALIZED)
         {
-            pus15PacketStoreIndexInfo_t packet_store_info = { 0 };
-            return_value                                  = GetPacketStoreInfo(pus15_env, &packet_store_info);
+            // Get the packet store index info
+            pus15PacketStoreInfo_t packet_store_info = { 0 };
+            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_index_info);
 
-            if (packet_store_info.status == PUS15_PACKET_STORE_ENABLED)
+            if (return_value == RET_SUCCESSFUL && packet_store_info.status == PUS15_PACKET_STORE_ENABLED)
             {
+                pus15Index_t new_entry_index = 0;
+
+                // Allocate a new data slot for the TM packet
+                return_value = AllocateDataSlot(pus15_env, &packet_store_info, &new_entry_index);
+
                 if (return_value == RET_SUCCESSFUL)
                 {
-                    // Set the cursor to the write position in the index file
-                    return_value = DeviceIoctl(pus15Env_t->dev_pus15_index, IOCTL_FS_SEEK, &(packet_store_info.write_cursor), sizeof(length_t));
+                    // Create a new entry for the TM packet
+                    pus15PacketStoreEntry_t new_entry = { .timestamp = tm->tm_header.timestamp, .next = NULL };
+
+                    // Copy the TM packet data into the new entry
+                    (void)memcpy((void *)new_entry.raw_data, (const void *)tm, sizeof(pusTM_t));
+
+                    // Write the new entry in the packet store
+                    return_value = SetEntryAtIndex(pus15_env, &new_entry, new_entry_index);
+
                     if (return_value == RET_SUCCESSFUL)
                     {
-                        // Create a new index entry for the TM packet
-                        pus15PacketStoreIndexEntry_t new_entry = { .timestamp = tm->tm_header.timestamp, .tm_data = tm, .next = NULL };
-                        return_value = DeviceWrite(pus15_env->dev_pus15_index, (data_t)&new_entry, sizeof(pus15PacketStoreIndexEntry_t));
-
-                        if (return_value == RET_SUCCESSFUL)
-                        {
-                            packet_store_info.write_cursor += sizeof(pusTM_t);
-                            packet_store_info.nb_entries++;
-                            // TODO: Write the new entry to the data file and make a pointer in the index entry to it
-                            // return_value = DeviceWrite(pus15_env->dev_pus15_data);
-
-                            // TODO: manage circular or bounded behavior based on packet_store_info.type
-
-                            // Save the updated packet store info back to the index file
-                            return_value = SetPacketStoreInfo(pus15_env, &packet_store_info);
-                        }
                     }
                 }
             }
@@ -207,6 +335,70 @@ returnCode_t AddTmToPacketStore(pus15Env_t *pus15_env, pusTM_t *tm)
     return return_value;
 }
 
+/**
+ * @fn RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index)
+ * @brief Remove entry from the packet store at the specified index (marking it as unavailable)
+ * @param[in,out] pus15_env PUS15 environment
+ * @param[in] index Index of the entry to remove
+ * @retval #RET_INVALID_PARAM if pus15_env is NULL
+ * @retval #RET_INVALID_PARAM if PUS15 is not initialized
+ * @retval #RET_SUCCESSFUL else
+ */
+static returnCode_t RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index)
+{
+    returnCode_t return_value = RET_SUCCESSFUL;
+
+    if ((pus15_env != NULL) && (index < PUS15_MAXIMUM_PACKET_STORE_LENGTH))
+    {
+        // Check if pus15 is initialized
+        if (pus15_env->status == PUS_INITIALIZED)
+        {
+            pus15PacketStoreEntry_t entry = { 0 };
+            return_value                  = GetEntryAtIndex(pus15_env, &entry, index);
+
+            if (return_value == RET_SUCCESSFUL)
+            {
+                // Mark the entry as unavailable
+                entry.status = PUS15_ENTRY_STATUS_UNAVAILABLE;
+                return_value = SetEntryAtIndex(pus15_env, &entry, index);
+            }
+        }
+    }
+    else
+    {
+        return_value = RET_INVALID_PARAM;
+    }
+
+    return return_value;
+}
+
+/**
+ * @fn    RemoveTmFromPacketStore(pus15Env_t *pus15_env, pus15Index_t index) (ajouter la tm en in out)
+ * @brief Remove TM packet from the packet store at the specified index (remove the entry and update the linked list)
+ * @param[in,out] pus15_env PUS15 environment
+ * @param[in] index Index of the TM packet to remove
+ * @retval #RET_INVALID_PARAM if pus15_env is NULL
+ * @retval #RET_INVALID_PARAM if PUS15 is not initialized
+ * @retval #RET_SUCCESSFUL else
+ */
+static RemoveTmFromPacketStore(pus15Env_t *pus15_env, pus15Index_t index)
+{
+    returnCode_t return_value = RET_SUCCESSFUL;
+
+    if ((pus15_env != NULL) && (index < PUS15_MAXIMUM_PACKET_STORE_LENGTH))
+    {
+        // Check if pus15 is initialized
+        if (pus15_env->status == PUS_INITIALIZED)
+        {
+        }
+    }
+    else
+    {
+        return_value = RET_INVALID_PARAM;
+    }
+
+    return return_value;
+}
 /**
  * @fn             SetPacketStoreStatus(pus15Env_t *pus15_env, pus15PacketStoreStatus_t new_status)
  * @brief          Function that sets the PUS15 packet store status
@@ -226,8 +418,12 @@ static returnCode_t SetPacketStoreStatus(pus15Env_t *pus15_env, pus15PacketStore
         // Check if pus15 is initialized
         if (pus15_env->status == PUS_INITIALIZED)
         {
+            // Get the packet store index info
+            pus15PacketStoreInfo_t packet_store_info = { 0 };
+            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_index_info);
             // Set PUS15 status
-            pus15_env->packet_store.packet_store_info.status = new_status;
+            packet_store_info.status = new_status;
+            return_value             = SetPacketStoreInfo(pus15_env, &packet_store_info);
         }
         else
         {
@@ -261,8 +457,12 @@ static returnCode_t SetPacketStoreType(pus15Env_t *pus15_env, pus15PacketStoreTy
         // Check if pus15 is initialized
         if (pus15_env->status == PUS_INITIALIZED)
         {
+            // Get the packet store index info
+            pus15PacketStoreInfo_t packet_store_info = { 0 };
+            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_index_info);
             // Set PUS15 type
-            pus15_env->packet_store.packet_store_info.type = new_type;
+            packet_store_info.type = new_type;
+            return_value           = SetPacketStoreInfo(pus15_env, &packet_store_info);
         }
         else
         {
@@ -337,32 +537,18 @@ static returnCode_t ResetIndexAndData(pus15Env_t *pus15_env)
         if (return_value == RET_SUCCESSFUL)
         {
             // Initialize the packet store info
-            pus15PacketStoreIndexInfo_t packet_store_info = { id                       = "MAIN",
-                                                              type                     = PUS15_PACKET_STORE_TYPE_CIRCULAR,
-                                                              status                   = PUS15_PACKET_STORE_DISABLED,
-                                                              by_time_retrieval_status = PUS15_BY_TIME_RETRIEVAL_DISABLED,
-                                                              length                   = PUS15_MAXIMUM_PACKET_STORE_LENGTH,
-                                                              nb_entries               = 0u,
-                                                              write_cursor             = 0u,
-                                                              oldest_entry             = NULL };
+            pus15PacketStoreInfo_t packet_store_index_info = { id                       = "MAIN",
+                                                               type                     = PUS15_PACKET_STORE_TYPE_CIRCULAR,
+                                                               status                   = PUS15_PACKET_STORE_DISABLED,
+                                                               by_time_retrieval_status = PUS15_BY_TIME_RETRIEVAL_DISABLED,
+                                                               length                   = PUS15_MAXIMUM_PACKET_STORE_LENGTH,
+                                                               nb_entries               = 0u,
+                                                               write_cursor             = 0u,
+                                                               oldest_entry             = NULL };
 
-            pus15_env->packet_store.packet_store_info = packet_store_info;
+            pus15_env->packet_store.packet_store_index_info = packet_store_index_info;
 
-            // Set the read/write pointer to the beginning of the file
-            length_t offset = 0u;
-            return_value    = DeviceIoctl(pus15_env->dev_pus15_index, IOCTL_FS_SEEK, &offset, sizeof(length_t));
-
-            if (return_value == RET_SUCCESSFUL)
-            {
-                // Write packet store info in index file header
-                return_value = DeviceWrite(pus15_env->dev_pus15_index, (data_t)&packet_store_info, sizeof(pus15PacketStoreIndexInfo_t));
-
-                if (return_value == RET_SUCCESSFUL)
-                {
-                    // Zero fill data file
-                    return_value = ZeroFillDevice(pus15_env->dev_pus15_data, PUS15_DATA_TABLE_SIZE);
-                }
-            }
+            return_value = SetPacketStoreInfo(pus15_env, &packet_store_index_info);
         }
     }
 
@@ -452,43 +638,49 @@ returnCode_t ExecuteS15SS9(void *env, pusTC_t *tc, pusTM_t *tm, pusExecutionErro
         // Get environment
         pus15Env_t *pus15_env = (pus15Env_t *)env;
 
-        // Check if pus15 is initialized and packet store is enabled
-        if ((pus15_env->status == PUS_INITIALIZED) && (pus15_env->packet_store.packet_store_info.status == PUS15_PACKET_STORE_ENABLED))
+        pus15PacketStoreInfo_t packet_store_info = { 0 };
+        return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
+
+        if (return_value == RET_SUCCESSFUL)
         {
-            // Acquire mutex for PUS15 files
-            return_value = AcquireMutex(PUS15_FILES_MUTEX);
-
-            //! For now there is only one packet store, so we assume there's only one data entry in the TC.
-            //! We assume N=1, so we skip the first 2 bytes (N field).
-            pusData_t *tc_packet_store_data = &tc->data[sizeof(pusNField_t)];
-
-            // Retrieve packet store ID from TC data (since we only have one packet store, we don't check the ID for now)
-            char packet_store_id[PUS15_PACKET_STORE_ID_SIZE] = { 0 };
-            memcpy(packet_store_id, tc_packet_store_data, PUS15_PACKET_STORE_ID_SIZE);
-
-            // Retrieval priority not implemented yet, it's optional so we don't check it for now.
-
-            // Retrieve from time (in CUC format)
-            time_t from_time = { 0 };
-            memcpy(&from_time, &tc_packet_store_data[PUS15_PACKET_STORE_ID_SIZE], sizeof(time_t));
-
-            // Retrieve stop time (in CUC format)
-            time_t stop_time = { 0 };
-            memcpy(&stop_time, &tc_packet_store_data[PUS15_PACKET_STORE_ID_SIZE + sizeof(time_t)], sizeof(time_t));
-
-            pus15PacketStoreIndexEntry_t *current_entry = &pus15_env->packet_store.packet_store_info.oldest_entry;
-
-            // Send the TMs between from_time and stop_time to the TmSender while the by-time-range retrieval is enabled
-            while ((current_entry->timestamp <= stop_time) && (current_entry != NULL)
-                   && (&pus15_env->packet_store.packet_store_info.by_time_retrieval_status == PUS15_BY_TIME_RETRIEVAL_ENABLED))
+            // Check if pus15 is initialized and packet store is enabled
+            if ((pus15_env->status == PUS_INITIALIZED) && (packet_store_info.status == PUS15_PACKET_STORE_ENABLED))
             {
-                if (current_entry->timestamp >= from_time)
+                // Acquire mutex for PUS15 files
+                return_value = AcquireMutex(PUS15_FILES_MUTEX);
+
+                //! For now there is only one packet store, so we assume there's only one data entry in the TC.
+                //! We assume N=1, so we skip the first 2 bytes (N field).
+                pusData_t *tc_packet_store_data = &tc->data[sizeof(pusNField_t)];
+
+                // Retrieve packet store ID from TC data (since we only have one packet store, we don't check the ID for now)
+                char packet_store_id[PUS15_PACKET_STORE_ID_SIZE] = { 0 };
+                memcpy(packet_store_id, tc_packet_store_data, PUS15_PACKET_STORE_ID_SIZE);
+
+                // Retrieval priority not implemented yet, it's optional so we don't check it for now.
+
+                // Retrieve from time (in CUC format)
+                time_t from_time = { 0 };
+                memcpy(&from_time, &tc_packet_store_data[PUS15_PACKET_STORE_ID_SIZE], sizeof(time_t));
+
+                // Retrieve stop time (in CUC format)
+                time_t stop_time = { 0 };
+                memcpy(&stop_time, &tc_packet_store_data[PUS15_PACKET_STORE_ID_SIZE + sizeof(time_t)], sizeof(time_t));
+
+                pus15PacketStoreEntry_t *current_entry = packet_store_info.oldest_entry_index;
+
+                // Send the TMs between from_time and stop_time to the TmSender while the by-time-range retrieval is enabled
+                while ((current_entry->timestamp <= stop_time) && (current_entry != NULL)
+                       && (packet_store_info.by_time_retrieval_status == PUS15_BY_TIME_RETRIEVAL_ENABLED))
                 {
-                    pusTM_t tm = current_entry->data;
-                    // Send the TM to the TmSender via his specified buffer (TM_RETRIEVAL)
-                    return_value = DeviceWrite(&pus15_env->dev_tm_retrieval, (data_t)&tm, TM_MAX_SIZE);
+                    if (current_entry->timestamp >= from_time)
+                    {
+                        pusTM_t tm = current_entry->data;
+                        // Send the TM to the TmSender via his specified buffer (TM_RETRIEVAL)
+                        return_value = DeviceWrite(&pus15_env->dev_tm_retrieval, (data_t)&tm, TM_MAX_SIZE);
+                    }
+                    current_entry = current_entry->next;
                 }
-                current_entry = current_entry->next;
             }
         }
     }
@@ -520,8 +712,11 @@ returnCode_t ExecuteS15SS11(void *env, pucTC_t *tc, pusTM_t *tm, pusExecutionErr
         // Get environment
         pus15Env_t *pus15_env = (pus15Env_t *)env;
 
+        pus15PacketStoreInfo_t packet_store_info = { 0 };
+        return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
+
         // Check if pus15 is initialized and packet store is enabled
-        if ((pus15_env->status == PUS_INITIALIZED) && (pus15_env->packet_store.packet_store_info.status == PUS15_PACKET_STORE_ENABLED))
+        if ((pus15_env->status == PUS_INITIALIZED) && (packet_store_info.status == PUS15_PACKET_STORE_ENABLED))
         {
             // Retrieve the data from the TC
             pusData_t *packet_store_data = &tc->data[sizeof(pusNField_t)];
@@ -535,12 +730,13 @@ returnCode_t ExecuteS15SS11(void *env, pucTC_t *tc, pusTM_t *tm, pusExecutionErr
             memcpy(&specified_time, &packet_store_data[PUS15_PACKET_STORE_ID_SIZE], sizeof(time_t));
 
             // Erase all entries in the packet store that are older than the specified_time.
-            pus15PacketStoreIndexEntry_t *oldest_entry = &pus15_env->packet_store.packet_store_info.oldest_entry;
+            pus15PacketStoreIndexEntry_t *oldest_entry = packet_store_info.oldest_entry_index;
 
             while ((oldest_entry->timestamp <= specified_time) && (oldest_entry != NULL))
             {
-                *pus15_env->packet_store.packet_store_info.oldest_entry = *oldest_entry->next;
-                oldest_entry                                            = oldest_entry->next;
+                *packet_store_info.oldest_entry_index = *oldest_entry->next;
+                SetPacketStoreInfo(pus15_env, &packet_store_info);
+                oldest_entry = oldest_entry->next;
             }
         }
     }
@@ -569,12 +765,14 @@ returnCode_t ExecuteS15SS17(void *env, pusTC_t *tc, pusTM_t *tm, pusExecutionErr
         *error_code = PUS_EXECUTION_NO_ERROR;
 
         // Get environment
-        pus15Env_t *pus15_env = (pus15Env_t *)env;
+        pus15Env_t *pus15_env                    = (pus15Env_t *)env;
+        pus15PacketStoreInfo_t packet_store_info = { 0 };
+        return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
 
         // Check if pus15 is initialized and packet store is enabled
-        if ((pus15_env->status == PUS_INITIALIZED) && (pus15_env->packet_store.packet_store_info.status == PUS15_PACKET_STORE_ENABLED))
+        if ((pus15_env->status == PUS_INITIALIZED) && (packet_store_info.status == PUS15_PACKET_STORE_ENABLED))
         {
-            pus15_env->packet_store.packet_store_info.status == PUS15_PACKET_STORE_DISABLED;
+            SetPacketStoreStatus(pus15_env, PUS15_PACKET_STORE_DISABLED);
         }
     }
     else
@@ -601,7 +799,9 @@ returnCode_t ExecuteS15SS18(void *env, pusTC_t *tc, pusTM_t *tm, pusExecutionErr
         *error_code = PUS_EXECUTION_NO_ERROR;
 
         // Get environment
-        pus15Env_t *pus15_env = (pus15Env_t *)env;
+        pus15Env_t *pus15_env                    = (pus15Env_t *)env;
+        pus15PacketStoreInfo_t packet_store_info = { 0 };
+        return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
 
         // Check if pus15 is initialized
         if (pus15_env->status == PUS_INITIALIZED)
@@ -619,19 +819,19 @@ returnCode_t ExecuteS15SS18(void *env, pusTC_t *tc, pusTM_t *tm, pusExecutionErr
             data[index++] = 1u;
 
             // Packet Store ID (8 bytes)
-            memcpy(&data[index], pus15_env->packet_store.packet_store_info.id, PUS15_PACKET_STORE_ID_SIZE);
+            memcpy(&data[index], packet_store_info.id, PUS15_PACKET_STORE_ID_SIZE);
 
             index += PUS15_PACKET_STORE_ID_SIZE;
 
             // Packet Store Status
-            data[index++] = (uint8_t)pus15_env->packet_store.packet_store_info.status;
+            data[index++] = (uint8_t)packet_store_info.status;
 
             // Packet Store Open Retrieval Status
             // Currently always disabled
             data[index++] = 0u;
 
             // Packet Store By-Time-Range Retrieval Status
-            data[index++] = (uint8_t)pus15_env->packet_store.packet_store_info.by_time_retrieval_status;
+            data[index++] = (uint8_t)packet_store_info.by_time_retrieval_status;
 
             // Build TM
             return_value = BuildTM(tm, 15u, 19u, (pusData_t *)&data, S15SS18_DATA_SIZE);
@@ -700,11 +900,11 @@ returnCode_t ExecuteS15SS27(void *env, pusTC_t *tc, pusTM_t *tm, pusExecutionErr
         {
             *error_code = PUS_EXECUTION_UNAVAILABLE;
         }
-    }
-    else
-    {
-        return_value = RET_INVALID_PARAM;
-    }
 
-    return return_value;
-}
+        else
+        {
+            return_value = RET_INVALID_PARAM;
+        }
+
+        return return_value;
+    }

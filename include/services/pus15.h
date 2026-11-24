@@ -28,14 +28,15 @@
 
 #define PUS15_PACKET_STORE_ID_SIZE        8u   /**< PUS15 packet store ID size */
 #define PUS15_MAXIMUM_PACKET_STORE_LENGTH 100u /**< PUS15 maximum packet store length */
-#define PUS15_INDEX_TABLE_SIZE \
-    sizeof(pus15PacketStoreIndexInfo_t) + (PUS15_MAXIMUM_PACKET_STORE_LENGTH * sizeof(pus15PacketStoreIndexEntry_t)) /**< PUS15 index table size */
-#define PUS15_DATA_TABLE_SIZE PUS15_MAXIMUM_PACKET_STORE_LENGTH * sizeof(TM_MAX_SIZE)                                /**< PUS15 data table size */
+#define PUS15_TABLE_SIZE \
+    sizeof(pus15PacketStoreInfo_t) + (PUS15_MAXIMUM_PACKET_STORE_LENGTH * sizeof(pus15PacketStoreEntry_t)) /**< PUS15 table size */
 #define S15SS18_DATA_SIZE \
     sizeof(pus15PacketStoreByTimeRetrievalStatus_t) + sizeof(pus15PacketStoreStatus_t) + PUS15_PACKET_STORE_ID_SIZE + 1u + 1u //**< S15SS18 data size
                                                                                                                               //*/
 
 /***************************** Types Definitions *****************************/
+
+typedef uint32_t pus15Index_t;
 
 typedef enum
 {
@@ -55,6 +56,12 @@ typedef enum
     PUS15_PACKET_STORE_TYPE_BOUNDED  = 1u, /**< Packet store type is bounded */
 } pus15PacketStoreType_t;
 
+typedef enum
+{
+    PUS15_ENTRY_STATUS_UNAVAILABLE = 0u, /**< Packet store entry is unavailable */
+    PUS15_ENTRY_STATUS_AVAILABLE   = 1u, /**< Packet store entry is available */
+} pus15EntryStatus_t;
+
 typedef struct
 {
     char id[PUS15_PACKET_STORE_ID_SIZE];                              /**< @brief Packet store name */
@@ -63,21 +70,22 @@ typedef struct
     pus15PacketStoreByTimeRetrievalStatus_t by_time_retrieval_status; /**< @brief Packet store by time retrieval status */
     uint32_t length;                                                  /**< @brief Packet store length */
     uint32_t nb_entries;                                              /**< @brief Packet store number of entries */
-    uint32_t write_cursor;                                            /**< @brief Packet store write cursor */
-    pus15PacketStoreIndexEntry_t *oldest_entry;                       /**< @brief Pointer to the oldest packet store index entry */
-} ATTR_BYTE_ALIGNED pus15PacketStoreIndexInfo_t;
+    pus15Index_t write_index;                                         /**< @brief Packet store write index */
+    pus15Index_t oldest_entry_index;                                  /**< @brief Index of the oldest packet store index entry */
+} ATTR_BYTE_ALIGNED pus15PacketStoreInfo_t;
 
 typedef struct
 {
-    time_t timestamp;                   /**< @brief Packet store timestamp */
-    pusTM_t *tm_data;                   /**< @brief Pointer to the packet store data */
-    pus15PacketStoreIndexEntry_t *next; /**< @brief Pointer to the next packet store index entry */
-} pus15PacketStoreIndexEntry_t;
+    time_t timestamp;              /**< @brief Packet store timestamp */
+    pus15EntryStatus_t status;     /**< @brief Packet store entry status */
+    pus15Index_t next;             /**< @brief Index of the next packet store index entry */
+    uint8_t raw_data[TM_MAX_SIZE]; /**< @brief Raw data of the data entry */
+} pus15PacketStoreEntry_t;
 
 typedef struct
 {
-    pus15PacketStoreIndexInfo_t packet_store_info;                           /**< @brief Packet store information */
-    pus15PacketStoreIndexEntry_t entries[PUS15_MAXIMUM_PACKET_STORE_LENGTH]; /**< @brief Packet store data */
+    pus15PacketStoreInfo_t packet_store_index_info;                     /**< @brief Packet store index information */
+    pus15PacketStoreEntry_t entries[PUS15_MAXIMUM_PACKET_STORE_LENGTH]; /**< @brief Packet store index */
 } ATTR_BYTE_ALIGNED pus15PacketStore_t;
 
 /**
@@ -86,13 +94,10 @@ typedef struct
  */
 typedef struct
 {
-    pusStatus_t status;              /**< @brief PUS15 environment status */
-    pus15PacketStore_t packet_store; /**< @brief Packet store */
-    deviceNo_t dev_pus15_index;      /**< @brief Device bound to the pus15 index file */
-    deviceNo_t dev_pus15_data;       /**< @brief Device bound to the pus15 data file */
-    deviceNo_t dev_tm_sender;        /**< @brief Device bound to the pus15 TM sender */
-    fileNo_t fil_pus15_index;        /**< @brief File where the pus15 index is stored */
-    fileNo_t fil_pus15_data;         /**< @brief File where the pus15 data is stored */
+    pusStatus_t status;          /**< @brief PUS15 environment status */
+    deviceNo_t dev_pus15;        /**< @brief Device bound to the pus15 index file */
+    deviceNo_t dev_tm_retrieval; /**< @brief Device bound to the pus15 TM retrieval */
+    fileNo_t fil_pus15;          /**< @brief File where the pus15 index is stored */
 } pus15Env_t;
 
 /*************************** Variables Declarations **************************/
