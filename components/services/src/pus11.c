@@ -84,10 +84,10 @@ returnCode_t InitS11(pus11Env_t *pus11_env)
             }
         }
 
-        // Then initialise delayed TC buffer device
+        // Then initialise delayed TC queue device
         if (return_value == RET_SUCCESSFUL)
         {
-            return_value = DeviceOpen(&pus11_env->dev_delayed_tc, DEVICE_TYPE_BUFFER, pus11_env->buffer_delayed_tc);
+            return_value = DeviceOpen(&pus11_env->dev_delayed_tc, DEVICE_TYPE_QUEUE, pus11_env->queue_delayed_tc);
         }
 
         if (return_value == RET_SUCCESSFUL)
@@ -130,7 +130,7 @@ returnCode_t TryReleaseDelayedTC(pus11Env_t *pus11_env, time_t *next_tc_release_
                 if (return_value == RET_SUCCESSFUL)
                 {
                     taskNo_t tc_receiver = NO_TASK;
-                    return_value         = DeviceIoctl(pus11_env->dev_delayed_tc, IOCTL_BUFFER_GET_RECEIVER, &tc_receiver, sizeof(taskNo_t));
+                    return_value         = DeviceIoctl(pus11_env->dev_delayed_tc, IOCTL_QUEUE_GET_RECEIVER, &tc_receiver, sizeof(taskNo_t));
                     if ((return_value == RET_SUCCESSFUL) && (tc_receiver != NO_TASK))
                     {
                         return_value = SendSignal(tc_receiver, SIGNAL_NEW_TC);

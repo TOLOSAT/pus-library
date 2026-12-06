@@ -77,7 +77,7 @@ typedef struct
 {
     uint32_t key;         /**< @brief Key allowing to route */
     uint32_t route;       /**< @brief Route reference number */
-    deviceNo_t dev_route; /**< @brief Route device (i.e. a buffer device) */
+    deviceNo_t dev_route; /**< @brief Route device (i.e. a queue device) */
 } pusRoutingTableEntry_t;
 
 /**

@@ -44,20 +44,20 @@ returnCode_t InitTCReceiveContext(pusReceiveContext_t *receive_context)
 
     // Check parameter(s)
     if ((receive_context != NULL) && (receive_context->routing_table.entries != NULL) && (receive_context->routing_table.size != 0u)
-        && ((receive_context->rx_type == DEVICE_TYPE_BUFFER)
+        && ((receive_context->rx_type == DEVICE_TYPE_QUEUE)
             || ((receive_context->rx_buffer != NULL) && (receive_context->rx_buffer_size > TC_MAX_SIZE))))
     {
         // First initialise the routing table
         return_value = InitRoutingTable(&receive_context->routing_table);
         if (return_value == RET_SUCCESSFUL)
         {
-            // If nothing wrong happened, initialise the RX resource (buffer or peripheral)
+            // If nothing wrong happened, initialise the RX resource (queue or peripheral)
             device_status = DeviceOpen(&receive_context->dev_rx, receive_context->rx_type, receive_context->ref_rx);
 
-            // If nothing wrong happened and a ACK TM buffer is required, initialise device for ACK TM buffer
-            if ((device_status == RET_SUCCESSFUL) && (receive_context->buffer_ack != NO_BUFFER))
+            // If nothing wrong happened and a ACK TM queue is required, initialise device for ACK TM queue
+            if ((device_status == RET_SUCCESSFUL) && (receive_context->queue_ack != NO_QUEUE))
             {
-                device_status = DeviceOpen(&receive_context->dev_ack, DEVICE_TYPE_BUFFER, receive_context->buffer_ack);
+                device_status = DeviceOpen(&receive_context->dev_ack, DEVICE_TYPE_QUEUE, receive_context->queue_ack);
             }
 
             // Start reception for the RX device if is a peripheral
@@ -192,22 +192,22 @@ returnCode_t InitTCExecutionContext(pusExecutionContext_t *execution_context)
         return_value = InitExecutionTable(&execution_context->execution_table);
         if (return_value == RET_SUCCESSFUL)
         {
-            // If nothing wrong happened and a TC buffer is requested, initialise device for TM buffer
-            if (execution_context->buffer_tc != NO_BUFFER)
+            // If nothing wrong happened and a TC queue is requested, initialise device for TM queue
+            if (execution_context->queue_tc != NO_QUEUE)
             {
-                device_status = DeviceOpen(&execution_context->dev_tc, DEVICE_TYPE_BUFFER, execution_context->buffer_tc);
+                device_status = DeviceOpen(&execution_context->dev_tc, DEVICE_TYPE_QUEUE, execution_context->queue_tc);
             }
 
-            // If nothing wrong happened and a TM buffer is requested, initialise device for TM buffer
-            if ((device_status == RET_SUCCESSFUL) && (execution_context->buffer_tm != NO_BUFFER))
+            // If nothing wrong happened and a TM queue is requested, initialise device for TM queue
+            if ((device_status == RET_SUCCESSFUL) && (execution_context->queue_tm != NO_QUEUE))
             {
-                device_status = DeviceOpen(&execution_context->dev_tm, DEVICE_TYPE_BUFFER, execution_context->buffer_tm);
+                device_status = DeviceOpen(&execution_context->dev_tm, DEVICE_TYPE_QUEUE, execution_context->queue_tm);
             }
 
-            // If nothing wrong happened and a ACK TM buffer is required, initialise device for ACK TM buffer
-            if ((device_status == RET_SUCCESSFUL) && (execution_context->buffer_ack != NO_BUFFER))
+            // If nothing wrong happened and a ACK TM queue is required, initialise device for ACK TM queue
+            if ((device_status == RET_SUCCESSFUL) && (execution_context->queue_ack != NO_QUEUE))
             {
-                device_status = DeviceOpen(&execution_context->dev_ack, DEVICE_TYPE_BUFFER, execution_context->buffer_ack);
+                device_status = DeviceOpen(&execution_context->dev_ack, DEVICE_TYPE_QUEUE, execution_context->queue_ack);
             }
 
             // Finally check everything went right
@@ -254,8 +254,8 @@ returnCode_t ExecuteTC(pusExecutionContext_t *execution_context)
             return_value = DeviceRead(execution_context->dev_tc, (data_t)&tc, TC_MAX_SIZE);
             if (return_value == RET_SUCCESSFUL)
             {
-                // Read the number of message in the buffer
-                return_value = DeviceIoctl(execution_context->dev_tc, IOCTL_BUFFER_GET_COUNT, &nb_message, sizeof(length_t));
+                // Read the number of message in the queue
+                return_value = DeviceIoctl(execution_context->dev_tc, IOCTL_QUEUE_GET_COUNT, &nb_message, sizeof(length_t));
                 if (return_value == RET_SUCCESSFUL)
                 {
                     pusExecutionTableEntry_t *p_entry = NULL;
@@ -288,7 +288,7 @@ returnCode_t ExecuteTC(pusExecutionContext_t *execution_context)
                                 {
                                     taskNo_t tm_sender = NO_TASK;
                                     ConsolePrint("TM(%d,%d) has been sent\n", tm.tm_header.service, tm.tm_header.subservice);
-                                    return_value = DeviceIoctl(execution_context->dev_tm, IOCTL_BUFFER_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
+                                    return_value = DeviceIoctl(execution_context->dev_tm, IOCTL_QUEUE_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
                                     if ((return_value == RET_SUCCESSFUL) && (tm_sender != NO_TASK))
                                     {
                                         return_value = SendSignal(tm_sender, SIGNAL_TM);
@@ -313,7 +313,7 @@ returnCode_t ExecuteTC(pusExecutionContext_t *execution_context)
                     }
                 }
             }
-            // Check if there are still messages in the buffer
+            // Check if there are still messages in the queue
         } while ((return_value == RET_SUCCESSFUL) && (nb_message > 0u));
     }
     else
@@ -366,7 +366,7 @@ static returnCode_t ProcessValidTC(pusReceiveContext_t *receive_context, pusTC_t
                 if (return_value == RET_SUCCESSFUL)
                 {
                     taskNo_t tc_processor = NO_TASK;
-                    return_value          = DeviceIoctl(p_entry->dev_route, IOCTL_BUFFER_GET_RECEIVER, &tc_processor, sizeof(taskNo_t));
+                    return_value          = DeviceIoctl(p_entry->dev_route, IOCTL_QUEUE_GET_RECEIVER, &tc_processor, sizeof(taskNo_t));
                     if ((return_value == RET_SUCCESSFUL) && (tc_processor != NO_TASK))
                     {
                         return_value = SendSignal(tc_processor, SIGNAL_TC);
@@ -458,7 +458,7 @@ static returnCode_t SendAcptAckTM(const pusTC_t *tc, pusTM_t *acceptance_tm, dev
             if (return_value == RET_SUCCESSFUL)
             {
                 taskNo_t tm_sender = NO_TASK;
-                return_value       = DeviceIoctl(dev_ack, IOCTL_BUFFER_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
+                return_value       = DeviceIoctl(dev_ack, IOCTL_QUEUE_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
                 if ((return_value == RET_SUCCESSFUL) && (tm_sender != NO_TASK))
                 {
                     return_value = SendSignal(tm_sender, SIGNAL_TM);
@@ -499,7 +499,7 @@ static returnCode_t SendAcptNackTM(const pusTC_t *tc, pusTM_t *acceptance_tm, de
             if (return_value == RET_SUCCESSFUL)
             {
                 taskNo_t tm_sender = NO_TASK;
-                return_value       = DeviceIoctl(dev_ack, IOCTL_BUFFER_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
+                return_value       = DeviceIoctl(dev_ack, IOCTL_QUEUE_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
                 if ((return_value == RET_SUCCESSFUL) && (tm_sender != NO_TASK))
                 {
                     return_value = SendSignal(tm_sender, SIGNAL_TM);
@@ -539,7 +539,7 @@ static returnCode_t SendExecAckTM(const pusTC_t *tc, pusTM_t *execution_tm, devi
             if (return_value == RET_SUCCESSFUL)
             {
                 taskNo_t tm_sender = NO_TASK;
-                return_value       = DeviceIoctl(dev_ack, IOCTL_BUFFER_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
+                return_value       = DeviceIoctl(dev_ack, IOCTL_QUEUE_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
                 if ((return_value == RET_SUCCESSFUL) && (tm_sender != NO_TASK))
                 {
                     return_value = SendSignal(tm_sender, SIGNAL_TM);
@@ -580,7 +580,7 @@ static returnCode_t SendExecNackTM(const pusTC_t *tc, pusTM_t *execution_tm, dev
             if (return_value == RET_SUCCESSFUL)
             {
                 taskNo_t tm_sender = NO_TASK;
-                return_value       = DeviceIoctl(dev_ack, IOCTL_BUFFER_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
+                return_value       = DeviceIoctl(dev_ack, IOCTL_QUEUE_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
                 if ((return_value == RET_SUCCESSFUL) && (tm_sender != NO_TASK))
                 {
                     return_value = SendSignal(tm_sender, SIGNAL_TM);

@@ -36,7 +36,7 @@ returnCode_t InitRoutingTable(pusRoutingTable_t *routing_table)
         while ((i < routing_table->size) && (routing_table->entries[i].key > last_key) && (return_value == RET_SUCCESSFUL))
         {
             // Open the device for the route
-            return_value = DeviceOpen(&routing_table->entries[i].dev_route, DEVICE_TYPE_BUFFER, routing_table->entries[i].route);
+            return_value = DeviceOpen(&routing_table->entries[i].dev_route, DEVICE_TYPE_QUEUE, routing_table->entries[i].route);
 
             // Update last key
             last_key = routing_table->entries[i].key;

@@ -71,8 +71,8 @@ typedef struct
 {
     pusStatus_t status;     /**< @brief PUS3 environment status */
     pus3HKTable_t hk_table; /**< @brief HK report parameter table */
-    bufferNo_t buffer_hktm; /**< @brief Buffer where the HKTM will be sent */
-    deviceNo_t dev_hktm;    /**< @brief Device bound to the HKTM buffer */
+    queueNo_t queue_hktm;   /**< @brief Queue where the HKTM will be sent */
+    deviceNo_t dev_hktm;    /**< @brief Device bound to the HKTM queue */
     uint32_t cycle;         /**< @brief Current cycle */
 } pus3Env_t;
 

@@ -36,8 +36,8 @@
  */
 typedef struct
 {
-    bufferNo_t buffer;     /**< @brief Buffer reference number from where the TM arrives */
-    deviceNo_t dev_buffer; /**< @brief Device bound to the TM buffer */
+    queueNo_t queue;      /**< @brief Queue reference number from where the TM arrives */
+    deviceNo_t dev_queue; /**< @brief Device bound to the TM queue */
 } pusSendTable_t;
 
 /**
@@ -50,7 +50,7 @@ typedef struct
     pusSendTable_t *send_table;     /**< @brief Pointer to the send table */
     pusTableSize_t send_table_size; /**< @brief Size of the execution table */
     uint32_t ref_tx;                /**< @brief resource where the TM will be sent */
-    deviceType_t tx_type;           /**< @brief Type of resource used to send the TM (e.g. buffer or peripheral) */
+    deviceType_t tx_type;           /**< @brief Type of resource used to send the TM (e.g. queue or peripheral) */
     deviceNo_t dev_tx;              /**< @brief Device bound to the TX resource */
     pusTM_t *tm;                    /**< @brief Pointer to a TM data field in the case it needs to be allocated in the DMA section */
 } pusSendContext_t;
@@ -69,10 +69,10 @@ extern returnCode_t InitTMSendContext(pusSendContext_t *send_context);
 
 /**
  * @fn          SendTM(pusSendContext_t *send_context)
- * @brief       Function that send reads incoming TM from the entry buffers and send them
+ * @brief       Function that send reads incoming TM from the entry queues and send them
  * @param[in]   send_context Send context for the task dealing with TM sending
  * @retval      #RET_INVALID_PARAM if send_context is not initialised
- * @retval      #RET_ERROR if cannot read entry buffers
+ * @retval      #RET_ERROR if cannot read entry queues
  * @retval      #RET_ERROR if cannot send TM in the TX device
  * @retval      #RET_SUCCESSFUL else
  */

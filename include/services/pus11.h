@@ -99,8 +99,8 @@ typedef struct
 {
     pusStatus_t status;            /**< @brief PUS11 environment status */
     pus11Status_t pus11_status;    /**< @brief PUS11 status */
-    bufferNo_t buffer_delayed_tc;  /**< @brief Buffer where the delayed TC will be pushed */
-    deviceNo_t dev_delayed_tc;     /**< @brief Device bound to the delayed TC buffer */
+    queueNo_t queue_delayed_tc;    /**< @brief Queue where the delayed TC will be pushed */
+    deviceNo_t dev_delayed_tc;     /**< @brief Device bound to the delayed TC queue */
     fileNo_t fil_pus11_schedule;   /**< @brief File where the pus11 schedule is stored */
     fileNo_t fil_pus11_data;       /**< @brief File where the pus11 data table is stored */
     deviceNo_t dev_pus11_schedule; /**< @brief Device bound to the pus11 schedule */
@@ -121,7 +121,7 @@ extern returnCode_t InitS11(pus11Env_t *pus11_env);
 
 /**
  * @fn          TryReleaseDelayedTC(pus11Env_t *pus11_env, time_t *next_tc_release_date)
- * @brief       Function that tries to pop next tc from schedule into tc buffer if found to be on time
+ * @brief       Function that tries to pop next tc from schedule into tc queue if found to be on time
  * @param[in]   pus11_env           PUS11 context used for configuration
  * @param[out]  next_tc_release_date    Next TC release date
  * @retval      #RET_NOT_AVAILABLE if no delayed TC is available

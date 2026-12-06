@@ -36,7 +36,7 @@ returnCode_t InitS3(pus3Env_t *pus3_env)
     if ((pus3_env != NULL) && (pus3_env->hk_table.size != 0u) && (pus3_env->hk_table.entries != NULL))
     {
         // Open device for hktm
-        return_value = DeviceOpen(&pus3_env->dev_hktm, DEVICE_TYPE_BUFFER, pus3_env->buffer_hktm);
+        return_value = DeviceOpen(&pus3_env->dev_hktm, DEVICE_TYPE_QUEUE, pus3_env->queue_hktm);
         if (return_value == RET_SUCCESSFUL)
         {
             // First check the first HK entry and then all of them (checking order requires to look at the first elements independently)
@@ -117,7 +117,7 @@ returnCode_t EmitHKs(pus3Env_t *pus3_env)
                     {
                         taskNo_t tm_sender = NO_TASK;
                         ConsolePrint("HKTM(3,25) has been sent\n");
-                        return_value = DeviceIoctl(pus3_env->dev_hktm, IOCTL_BUFFER_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
+                        return_value = DeviceIoctl(pus3_env->dev_hktm, IOCTL_QUEUE_GET_RECEIVER, &tm_sender, sizeof(taskNo_t));
                         if ((return_value == RET_SUCCESSFUL) && (tm_sender != NO_TASK))
                         {
                             return_value = SendSignal(tm_sender, SIGNAL_TM);

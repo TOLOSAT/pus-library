@@ -41,7 +41,7 @@ returnCode_t InitTMSendContext(pusSendContext_t *send_context)
         uint32_t i = 0u;
         while ((i < send_context->send_table_size) && (device_status == RET_SUCCESSFUL))
         {
-            device_status = DeviceOpen(&send_context->send_table[i].dev_buffer, DEVICE_TYPE_BUFFER, send_context->send_table[i].buffer);
+            device_status = DeviceOpen(&send_context->send_table[i].dev_queue, DEVICE_TYPE_QUEUE, send_context->send_table[i].queue);
             i++;
         }
 
@@ -74,15 +74,15 @@ returnCode_t SendTM(pusSendContext_t *send_context)
     // Check parameter(s)
     if (send_context->status == PUS_INITIALIZED)
     {
-        // Read each buffer in the send_table
+        // Read each queue in the send_table
         uint32_t i = 0u;
         while ((i < send_context->send_table_size) && (return_value == RET_SUCCESSFUL))
         {
-            // Empty the buffer continuously
+            // Empty the queue continuously
             returnCode_t tx_status = RET_SUCCESSFUL;
             while (tx_status == RET_SUCCESSFUL)
             {
-                tx_status = DeviceRead(send_context->send_table[i].dev_buffer, (data_t)tm, TM_MAX_SIZE);
+                tx_status = DeviceRead(send_context->send_table[i].dev_queue, (data_t)tm, TM_MAX_SIZE);
                 if (tx_status == RET_SUCCESSFUL)
                 {
                     // Get size of TM then format it
@@ -94,7 +94,7 @@ returnCode_t SendTM(pusSendContext_t *send_context)
                 }
             }
 
-            // Check if it stops because of an error or because the buffer was empty
+            // Check if it stops because of an error or because the queue was empty
             if (tx_status != RET_NOT_AVAILABLE)
             {
                 return_value = RET_ERROR;

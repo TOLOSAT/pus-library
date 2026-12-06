@@ -38,10 +38,10 @@ typedef struct
     pusStatus_t status;              /**< @brief Receive context status */
     pusRoutingTable_t routing_table; /**< @brief Pointer to the routing table */
     uint32_t ref_rx;                 /**< @brief Resource where the TC come from */
-    deviceType_t rx_type;            /**< @brief Type of resource used to receive the TC (e.g. buffer or peripheral) */
+    deviceType_t rx_type;            /**< @brief Type of resource used to receive the TC (e.g. queue or peripheral) */
     deviceNo_t dev_rx;               /**< @brief Device bound to the RX resource */
-    bufferNo_t buffer_ack;           /**< @brief Buffer where the ACK TM will be sent */
-    deviceNo_t dev_ack;              /**< @brief Device bound to the ACK buffer */
+    queueNo_t queue_ack;             /**< @brief Queue where the ACK TM will be sent */
+    deviceNo_t dev_ack;              /**< @brief Device bound to the ACK queue */
     uint8_t *rx_buffer;              /**< @brief RX buffer structure */
     length_t rx_buffer_size;         /**< @brief Size of the RX buffer */
     length_t read_index;             /**< @brief Read index in the RX buffer */
@@ -55,12 +55,12 @@ typedef struct
 {
     pusStatus_t status;                  /**< @brief Execution context status */
     pusExecutionTable_t execution_table; /**< @brief Pointer to the execution table */
-    bufferNo_t buffer_tc;                /**< @brief Buffer where the TC come from */
-    bufferNo_t buffer_tm;                /**< @brief Buffer where the TM will be sent */
-    bufferNo_t buffer_ack;               /**< @brief Buffer where the ACK TM will be sent */
-    deviceNo_t dev_tc;                   /**< @brief Device bound to the TC buffer */
-    deviceNo_t dev_tm;                   /**< @brief Device bound to the TM buffer */
-    deviceNo_t dev_ack;                  /**< @brief Device bound to the ACK buffer */
+    queueNo_t queue_tc;                  /**< @brief Queue where the TC come from */
+    queueNo_t queue_tm;                  /**< @brief Queue where the TM will be sent */
+    queueNo_t queue_ack;                 /**< @brief Queue where the ACK TM will be sent */
+    deviceNo_t dev_tc;                   /**< @brief Device bound to the TC queue */
+    deviceNo_t dev_tm;                   /**< @brief Device bound to the TM queue */
+    deviceNo_t dev_ack;                  /**< @brief Device bound to the ACK queue */
 } pusExecutionContext_t;
 
 /*************************** Variables Declarations **************************/
