@@ -609,7 +609,7 @@ static returnCode_t BuildS160SS20(pusTM_t *tm, context_t *context)
         length_t reduced_context_length = sizeof(context->version) + sizeof(context->state) + sizeof(context->safe_software_id)
                                           + sizeof(context->nominal_software_id) + sizeof(context->boot) + sizeof(context->critical_error);
 
-        return_value = BuildTM(tm, 160u, 18u, (pusData_t *)&context, reduced_context_length);
+        return_value = BuildTM(tm, 160u, 20u, (pusData_t *)&context, reduced_context_length);
     }
     else
     {
@@ -635,7 +635,7 @@ static returnCode_t BuildS160SS22(pusTM_t *tm, context_t *context)
         length_t error_context_offset = offsetof(context_t, cfsr);
         pusData_t *context_bytes      = (pusData_t *)context;
 
-        return_value = BuildTM(tm, 160u, 18u, &context_bytes[error_context_offset / sizeof(pusData_t)], error_context_length);
+        return_value = BuildTM(tm, 160u, 22u, &context_bytes[error_context_offset / sizeof(pusData_t)], error_context_length);
     }
     else
     {
