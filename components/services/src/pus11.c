@@ -15,6 +15,7 @@
 #include "tm_management.h"
 #include "services/pus11.h"
 #include "utils/schedule_management.h"
+#include "utils/schedule_routing.h"
 
 /***************************** Macros Definitions ****************************/
 
@@ -23,14 +24,15 @@
 /*************************** Functions Declarations **************************/
 
 static returnCode_t SetScheduleStatus(pus11Env_t *pus11_env, pus11Status_t new_status);
-static returnCode_t TryPopNextTC(pus11Env_t *pus11_env, pusTC_t *delayed_tc, time_t *next_tc_release_date);
+static returnCode_t InitSchedule(pus11Schedule_t *schedule);
+static returnCode_t TryPopNextTC(pus11Schedule_t *schedule, pusTC_t *delayed_tc, time_t *next_tc_release_date);
 static returnCode_t AddSingleTC(pus11Env_t *pus11_env, uint8_t *tc_data, uint32_t offset, uint32_t data_size, pusExecutionError_t *error_code);
-static returnCode_t AllocateDataSlot(pus11Env_t *pus11_env, pus11DataIndex_t *data_index);
-static returnCode_t ResetScheduleAndData(pus11Env_t *pus11_env);
-static returnCode_t ReadTableInfo(pus11Env_t *pus11_env, pus11DataTableInfo_t *pus11_table_info);
-static returnCode_t WriteTableInfo(pus11Env_t *pus11_env, pus11DataTableInfo_t *pus11_table_info);
-static returnCode_t ReadDataFromTable(pus11Env_t *pus11_env, pus11Data_t *pus11_data, pus11DataIndex_t data_index);
-static returnCode_t WriteDataToTable(pus11Env_t *pus11_env, pus11Data_t *pus11_data, pus11DataIndex_t data_index);
+static returnCode_t AllocateDataSlot(pus11Schedule_t *schedule, pus11DataIndex_t *data_index);
+static returnCode_t ResetScheduleAndData(pus11Schedule_t *schedule);
+static returnCode_t ReadTableInfo(pus11Schedule_t *schedule, pus11DataTableInfo_t *pus11_table_info);
+static returnCode_t WriteTableInfo(pus11Schedule_t *schedule, pus11DataTableInfo_t *pus11_table_info);
+static returnCode_t ReadDataFromTable(pus11Schedule_t *schedule, pus11Data_t *pus11_data, pus11DataIndex_t data_index);
+static returnCode_t WriteDataToTable(pus11Schedule_t *schedule, pus11Data_t *pus11_data, pus11DataIndex_t data_index);
 
 /*************************** Variables Definitions ***************************/
 
@@ -42,54 +44,26 @@ static returnCode_t WriteDataToTable(pus11Env_t *pus11_env, pus11Data_t *pus11_d
 returnCode_t InitS11(pus11Env_t *pus11_env)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
-    length_t file_size        = 0;
 
     // Check parameter(s)
-    if (pus11_env != NULL)
+    if ((pus11_env != NULL) && (pus11_env->schedules != NULL))
     {
-        // Then initialises the devices
-        return_value = DeviceOpen(&pus11_env->dev_pus11_schedule, DEVICE_TYPE_FILE, pus11_env->fil_pus11_schedule);
-        if (return_value == RET_SUCCESSFUL)
+        // Check that the routing table only targets existing subschedules
+        return_value = CheckRoutingTable(pus11_env->routing_table, pus11_env->nb_schedules);
+
+        // Initialize all the priority schedules
+        for (uint32_t i = 0u; (i < pus11_env->nb_schedules) && (return_value == RET_SUCCESSFUL); i++)
         {
-            return_value = DeviceOpen(&pus11_env->dev_pus11_data, DEVICE_TYPE_FILE, pus11_env->fil_pus11_data);
-            if (return_value == RET_SUCCESSFUL)
-            {
-                // Check if pus11 files are complete
-                return_value = DeviceIoctl(pus11_env->dev_pus11_schedule, IOCTL_FS_GET_SIZE, &file_size, sizeof(length_t));
-                if (return_value == RET_SUCCESSFUL)
-                {
-                    if (file_size == SCHEDULE_SIZE)
-                    {
-                        return_value = DeviceIoctl(pus11_env->dev_pus11_data, IOCTL_FS_GET_SIZE, &file_size, sizeof(length_t));
-                        if (return_value == RET_SUCCESSFUL)
-                        {
-                            if (file_size == PUS11_DATA_TABLE_SIZE)
-                            {
-                                // Pus11 files are complete
-                                return_value = RET_SUCCESSFUL;
-                            }
-                            else
-                            {
-                                // Pus11 files are incomplete
-                                return_value = ResetScheduleAndData(pus11_env);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        // Pus11 files are incomplete
-                        return_value = ResetScheduleAndData(pus11_env);
-                    }
-                }
-            }
+            return_value = InitSchedule(&pus11_env->schedules[i]);
         }
 
-        // Then initialise delayed TC buffer device
+        // Initialize the tc buffer device if successful
         if (return_value == RET_SUCCESSFUL)
         {
             return_value = DeviceOpen(&pus11_env->dev_delayed_tc, DEVICE_TYPE_BUFFER, pus11_env->buffer_delayed_tc);
         }
 
+        // Check the tc buffer device status
         if (return_value == RET_SUCCESSFUL)
         {
             pus11_env->status = PUS_INITIALIZED;
@@ -121,8 +95,24 @@ returnCode_t TryReleaseDelayedTC(pus11Env_t *pus11_env, time_t *next_tc_release_
         // Check if pus11 is enabled
         if (pus11_env->pus11_status == PUS11_ENABLE)
         {
-            // Get delayed TC if there is any
-            return_value = TryPopNextTC(pus11_env, &delayed_tc, next_tc_release_date);
+            uint32_t nb_dates = 0u;
+            return_value      = RET_NOT_AVAILABLE;
+
+            // Search subschedules by priority if any
+            for (uint32_t i = 0u; (i < pus11_env->nb_schedules) && (return_value == RET_NOT_AVAILABLE); i++)
+            {
+                time_t sched_next_date = 0u;
+                return_value           = TryPopNextTC(&pus11_env->schedules[i], &delayed_tc, &sched_next_date);
+
+                // Update the earliest release date among the subschedules
+                if (((return_value == RET_SUCCESSFUL) || (return_value == RET_NOT_AVAILABLE))
+                    && ((nb_dates == 0u) || (sched_next_date < *next_tc_release_date)))
+                {
+                    *next_tc_release_date = sched_next_date;
+                    nb_dates++;
+                }
+            }
+
             if (return_value == RET_SUCCESSFUL)
             {
                 // Delayed TC available, send it to TC receiver
@@ -238,9 +228,20 @@ returnCode_t ExecuteS11SS3(void *env, pusTC_t *tc, pusTM_t *tm, pusExecutionErro
         // Check if pus11 is initialized
         if (pus11_env->status == PUS_INITIALIZED)
         {
-            // Reset pus11 files
-            returnCode_t test_reset = ResetScheduleAndData(pus11_env);
-            if (test_reset != RET_SUCCESSFUL)
+            // iterate through all subschedules
+            returnCode_t failed_reset = RET_SUCCESSFUL;
+            for (uint32_t i = 0u; i < pus11_env->nb_schedules; i++)
+            {
+                // try to reset each subschedule independently of the result
+                returnCode_t ret = ResetScheduleAndData(&pus11_env->schedules[i]);
+                if ((ret != RET_SUCCESSFUL) && (failed_reset == RET_SUCCESSFUL))
+                {
+                    // store if an error occurred
+                    failed_reset = ret;
+                }
+            }
+            // error reported since one or more subschedules could not be reset
+            if (failed_reset != RET_SUCCESSFUL)
             {
                 return_value = RET_NOT_AVAILABLE;
                 *error_code  = PUS_EXECUTION_FAILED;
@@ -372,9 +373,65 @@ static returnCode_t SetScheduleStatus(pus11Env_t *pus11_env, pus11Status_t new_s
 }
 
 /**
- * @fn              TryPopNextTC(pus11Env_t *pus11_env, pusTC_t *delayed_tc, time_t *next_tc_release_date)
+ * @fn              InitSchedule(pus11Schedule_t *schedule)
+ * @brief           Opens the devices of one subschedule and resets its files if they are incomplete
+ * @param[in,out]   schedule Subschedule to initialise
+ * @retval          #RET_INVALID_PARAM if schedule is NULL
+ * @retval          #RET_ERROR (or device error code) if a device cannot be opened or reset
+ * @retval          #RET_SUCCESSFUL else
+ */
+static returnCode_t InitSchedule(pus11Schedule_t *schedule)
+{
+    returnCode_t return_value = RET_SUCCESSFUL;
+    length_t file_size        = 0;
+
+    // Check parameter(s)
+    if (schedule != NULL)
+    {
+        // Open schedule device
+        return_value = DeviceOpen(&schedule->dev_schedule, DEVICE_TYPE_FILE, schedule->fil_schedule);
+        if (return_value == RET_SUCCESSFUL)
+        {
+            // Open data device
+            return_value = DeviceOpen(&schedule->dev_data, DEVICE_TYPE_FILE, schedule->fil_data);
+            if (return_value == RET_SUCCESSFUL)
+            {
+                // Get schedule file size
+                return_value = DeviceIoctl(schedule->dev_schedule, IOCTL_FS_GET_SIZE, &file_size, sizeof(length_t));
+                if (return_value == RET_SUCCESSFUL)
+                {
+                    // Check schedule size file is correct
+                    if (file_size == SCHEDULE_SIZE)
+                    {
+                        // Check data size file is correct
+                        return_value = DeviceIoctl(schedule->dev_data, IOCTL_FS_GET_SIZE, &file_size, sizeof(length_t));
+                        if ((return_value == RET_SUCCESSFUL) && (file_size != PUS11_DATA_TABLE_SIZE))
+                        {
+                            // Data size doesnt match, issue reset
+                            return_value = ResetScheduleAndData(schedule);
+                        }
+                    }
+                    else
+                    {
+                        // Schedule size doesnt match, issue reset
+                        return_value = ResetScheduleAndData(schedule);
+                    }
+                }
+            }
+        }
+    }
+    else
+    {
+        return_value = RET_INVALID_PARAM;
+    }
+
+    return return_value;
+}
+
+/**
+ * @fn              TryPopNextTC(pus11Schedule_t *schedule, pusTC_t *delayed_tc, time_t *next_tc_release_date)
  * @brief           Get delayed TC if there is any available
- * @param[in,out]   pus11_env PUS11 environment
+ * @param[in,out]   schedule Subschedule to pop the TC from
  * @param[out]      delayed_tc              Delayed TC that was freed
  * @param[out]      next_tc_release_date    Next TC release date
  * @retval          #RET_INVALID_PARAM if delayed_tc is null pointer
@@ -382,21 +439,21 @@ static returnCode_t SetScheduleStatus(pus11Env_t *pus11_env, pus11Status_t new_s
  * @retval          #RET_ERROR if an error occured
  * @retval          #RET_SUCCESSFUL else
  */
-static returnCode_t TryPopNextTC(pus11Env_t *pus11_env, pusTC_t *delayed_tc, time_t *next_tc_release_date)
+static returnCode_t TryPopNextTC(pus11Schedule_t *schedule, pusTC_t *delayed_tc, time_t *next_tc_release_date)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
     // Check parameter(s)
-    if ((pus11_env != NULL) && (delayed_tc != NULL))
+    if ((schedule != NULL) && (delayed_tc != NULL))
     {
         pusActivity_t freed_activity = { 0 };
         // Get last activity in schedule
-        return_value = PopActivityInSchedule(pus11_env->dev_pus11_schedule, &freed_activity, next_tc_release_date);
+        return_value = PopActivityInSchedule(schedule->dev_schedule, &freed_activity, next_tc_release_date);
         if (return_value == RET_SUCCESSFUL)
         {
             pus11Data_t pus11_data = { 0 };
             // Get data from file
-            return_value = ReadDataFromTable(pus11_env, &pus11_data, freed_activity.data);
+            return_value = ReadDataFromTable(schedule, &pus11_data, freed_activity.data);
             if (return_value == RET_SUCCESSFUL)
             {
                 // Now we are getting data from the data table
@@ -407,17 +464,17 @@ static returnCode_t TryPopNextTC(pus11Env_t *pus11_env, pusTC_t *delayed_tc, tim
                 pus11_data.status = PUS11_DATA_AVAILABLE;
 
                 // Send this updated data to file
-                return_value = WriteDataToTable(pus11_env, &pus11_data, freed_activity.data);
+                return_value = WriteDataToTable(schedule, &pus11_data, freed_activity.data);
                 if (return_value == RET_SUCCESSFUL)
                 {
                     pus11DataTableInfo_t pus11_table_info = { 0 };
                     // Get current info before update
-                    return_value = ReadTableInfo(pus11_env, &pus11_table_info);
+                    return_value = ReadTableInfo(schedule, &pus11_table_info);
                     if (return_value == RET_SUCCESSFUL)
                     {
                         // Update data number
                         pus11_table_info.nb_data--;
-                        return_value = WriteTableInfo(pus11_env, &pus11_table_info);
+                        return_value = WriteTableInfo(schedule, &pus11_table_info);
                     }
                 }
             }
@@ -440,7 +497,8 @@ static returnCode_t TryPopNextTC(pus11Env_t *pus11_env, pusTC_t *delayed_tc, tim
  * @param[in]       offset Current offset in tc_data
  * @param[in]       data_size Total size of this activity (timestamp + TC)
  * @param[out]      error_code Indicates which error has been encountered
- * @retval          #RET_NOT_AVAILABLE if the timestamp is outdated
+ * @retval          #RET_NOT_AVAILABLE if the timestamp is outdated or the table is full
+ * @retval          #RET_INVALID_PARAM if the TC cannot be routed
  * @retval          #RET_ERROR if schedule or data table encountered an error
  * @retval          #RET_SUCCESSFUL else
  */
@@ -448,60 +506,95 @@ static returnCode_t AddSingleTC(pus11Env_t *pus11_env, uint8_t *tc_data, uint32_
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
-    // Get Current time
+    // Get the current time and the tc's scheduled time
     time_t current_time = GetTime();
-
-    // Check if requested timestamp is in the future
     time_t tc_timestamp = BIG_ENDIAN_ARRAY_TO_UINT64(&tc_data[offset]);
-
     if (current_time <= tc_timestamp)
     {
-        pus11DataTableInfo_t pus11_table_info = { 0 };
-        // Check if there is still data available
-        return_value = ReadTableInfo(pus11_env, &pus11_table_info);
-        if ((return_value == RET_SUCCESSFUL) && (pus11_table_info.nb_data < PUS11_MAXIMUM_DATA))
+        // Get schedule id given key (APID + service + subservice of the scheduled TC)
+        pus11RoutingKey_t key   = 0u;
+        pus11SchedId_t sched_id = 0u;
+        return_value            = GetTcRoutingKey(&tc_data[offset + sizeof(time_t)], data_size - sizeof(time_t), &key);
+        if (return_value == RET_SUCCESSFUL)
         {
-            pus11DataIndex_t new_data_index = 0u;
-            // Get a data slot
-            return_value = AllocateDataSlot(pus11_env, &new_data_index);
-            if (return_value == RET_SUCCESSFUL)
+            // Obtain the schedule priority id (high, low) from the extracted key (appid, service, subservice)
+            return_value = RouteTC(pus11_env->routing_table, key, &sched_id);
+            if ((return_value == RET_SUCCESSFUL) && ((uint32_t)sched_id < pus11_env->nb_schedules))
             {
-                // Put incomming data in data struct
-                pus11Data_t pus11_data = { 0 };
-                (void)memcpy((void *)&pus11_data.raw_data, &tc_data[offset + sizeof(time_t)], data_size - sizeof(time_t));
-                pus11_data.status = PUS11_DATA_UNAVAILABLE;
-                // Send data to file
-                return_value = WriteDataToTable(pus11_env, &pus11_data, new_data_index);
-                if (return_value == RET_SUCCESSFUL)
+                // Selects the schedule given its priority id
+                pus11Schedule_t *schedule             = &pus11_env->schedules[sched_id];
+                pus11DataTableInfo_t pus11_table_info = { 0 };
+
+                // Check if there is still data slots in the data table
+                return_value = ReadTableInfo(schedule, &pus11_table_info);
+                if ((return_value == RET_SUCCESSFUL) && (pus11_table_info.nb_data < PUS11_MAXIMUM_DATA))
                 {
-                    // Create Activity based on TC data
-                    pusActivity_t activity = { 0 };
-                    activity.timestamp     = tc_timestamp;
-                    activity.data          = new_data_index;
-                    // Insert activity in schedule
-                    return_value = PushActivityInSchedule(pus11_env->dev_pus11_schedule, &activity);
-                    if (return_value != RET_SUCCESSFUL)
+                    // Get an index to the empty data slot
+                    pus11DataIndex_t new_data_index = 0u;
+                    return_value                    = AllocateDataSlot(schedule, &new_data_index);
+                    if (return_value == RET_SUCCESSFUL)
                     {
+                        // Prepare incomming data in a data struct
+                        pus11Data_t pus11_data = { 0 };
+                        (void)memcpy((void *)&pus11_data.raw_data, &tc_data[offset + sizeof(time_t)], data_size - sizeof(time_t));
+                        pus11_data.status = PUS11_DATA_UNAVAILABLE;
+                        // Update data table with the new received tc
+                        return_value = WriteDataToTable(schedule, &pus11_data, new_data_index);
+                        if (return_value == RET_SUCCESSFUL)
+                        {
+                            // Create a schedule activity from the tc data
+                            pusActivity_t activity = { 0 };
+                            activity.timestamp     = tc_timestamp;
+                            activity.data          = new_data_index;
+
+                            // Update the schedule table with the activity
+                            return_value = PushActivityInSchedule(schedule->dev_schedule, &activity);
+                            if (return_value != RET_SUCCESSFUL)
+                            {
+                                // Schedule table could not be updated
+                                *error_code = PUS_EXECUTION_FAILED;
+                            }
+                        }
+                        else
+                        {
+                            // Data table could not be updated
+                            *error_code = PUS_EXECUTION_FAILED;
+                        }
+                    }
+                    else
+                    {
+                        // Data slot could not be found
                         *error_code = PUS_EXECUTION_FAILED;
                     }
                 }
                 else
                 {
+                    // Device did not open or not enough slots
+                    if (return_value == RET_SUCCESSFUL)
+                    {
+                        // Data table is full, there are no slots
+                        return_value = RET_NOT_AVAILABLE;
+                    }
                     *error_code = PUS_EXECUTION_FAILED;
                 }
             }
             else
             {
-                *error_code = PUS_EXECUTION_FAILED;
+                // Tc schedule id not found from key
+                return_value = RET_INVALID_PARAM;
+                *error_code  = PUS_EXECUTION_UNEXPECTED_DATA;
             }
         }
         else
         {
-            *error_code = PUS_EXECUTION_FAILED;
+            // Tc data too short to hold a key
+            return_value = RET_INVALID_PARAM;
+            *error_code  = PUS_EXECUTION_UNEXPECTED_DATA;
         }
     }
     else
     {
+        // Tc schedule's time already passed
         return_value = RET_NOT_AVAILABLE;
         *error_code  = PUS_EXECUTION_UNEXPECTED_DATA;
     }
@@ -509,56 +602,50 @@ static returnCode_t AddSingleTC(pus11Env_t *pus11_env, uint8_t *tc_data, uint32_
 }
 
 /**
- * @fn              AllocateDataSlot(pus11DataTable_t *data_table, pus11DataIndex_t *data_index)
+ * @fn              AllocateDataSlot(pus11Schedule_t *schedule, pus11DataIndex_t *data_index)
  * @brief           This function gets the closest available data from the writing pointer
- * @param[in,out]   pus11_env PUS11 environment
+ * @param[in,out]   schedule Subschedule (schedule + data table)
  * @param[out]      data_index New data index
  * @retval          #RET_INVALID_PARAM if a pointer is NULL
  * @retval          #RET_NOT_AVAILABLE if no data is available
  * @retval          #RET_ERROR if FS has encountered an error
  * @retval          #RET_SUCCESSFUL else
  */
-static returnCode_t AllocateDataSlot(pus11Env_t *pus11_env, pus11DataIndex_t *data_index)
+static returnCode_t AllocateDataSlot(pus11Schedule_t *schedule, pus11DataIndex_t *data_index)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
     // Check parameter(s)
-    if ((pus11_env != NULL) && (data_index != NULL))
+    if ((schedule != NULL) && (data_index != NULL))
     {
         pus11DataTableInfo_t pus11_table_info = { 0 };
         // First get table info
-        returnCode_t test_val = ReadTableInfo(pus11_env, &pus11_table_info);
+        returnCode_t test_val = ReadTableInfo(schedule, &pus11_table_info);
         if (test_val == RET_SUCCESSFUL)
         {
-            // Initialize data variable and current write index
+            // Initialize data variable and current write index (kept inside the table)
             pus11Data_t pus11_data               = { 0 };
-            pus11DataIndex_t current_write_index = pus11_table_info.write_index;
+            pus11DataIndex_t current_write_index = pus11_table_info.write_index % PUS11_MAXIMUM_DATA;
+            uint32_t nb_checked_slots            = 1u;
 
             // Get data at current write index
-            test_val = ReadDataFromTable(pus11_env, &pus11_data, current_write_index);
+            test_val = ReadDataFromTable(schedule, &pus11_data, current_write_index);
 
-            // Find a new slot if current slot is not available
-            while ((test_val == RET_SUCCESSFUL) && (pus11_data.status == (pus11DataIndex_t)PUS11_DATA_UNAVAILABLE)
-                   && (current_write_index != pus11_table_info.write_index))
+            // Find a new slot if current slot is not available (at most one full circle)
+            while ((test_val == RET_SUCCESSFUL) && (pus11_data.status == (uint8_t)PUS11_DATA_UNAVAILABLE) && (nb_checked_slots < PUS11_MAXIMUM_DATA))
             {
-                if (current_write_index == MAXIMUM_ACTIVITIES_PER_SCHEDULE)
-                {
-                    current_write_index = 0u;
-                }
-                else
-                {
-                    current_write_index++;
-                }
+                current_write_index = (current_write_index + 1u) % PUS11_MAXIMUM_DATA;
+                nb_checked_slots++;
 
                 // Get New data slot
-                test_val = ReadDataFromTable(pus11_env, &pus11_data, current_write_index);
+                test_val = ReadDataFromTable(schedule, &pus11_data, current_write_index);
             }
 
             // Check if no error occured
             if (test_val == RET_SUCCESSFUL)
             {
                 // Make sure you haven't gone full circle
-                if ((current_write_index == pus11_table_info.write_index) && (pus11_data.status == (pus11DataIndex_t)PUS11_DATA_UNAVAILABLE))
+                if (pus11_data.status == (uint8_t)PUS11_DATA_UNAVAILABLE)
                 {
                     return_value = RET_NOT_AVAILABLE;
                 }
@@ -568,10 +655,10 @@ static returnCode_t AllocateDataSlot(pus11Env_t *pus11_env, pus11DataIndex_t *da
                     *data_index = current_write_index;
 
                     // Update available info
-                    pus11_table_info.write_index = current_write_index + 1u;
+                    pus11_table_info.write_index = (current_write_index + 1u) % PUS11_MAXIMUM_DATA;
                     pus11_table_info.nb_data++;
                     // Send it to file
-                    test_val = WriteTableInfo(pus11_env, &pus11_table_info);
+                    test_val = WriteTableInfo(schedule, &pus11_table_info);
                     if (test_val != RET_SUCCESSFUL)
                     {
                         return_value = RET_ERROR;
@@ -635,25 +722,25 @@ static returnCode_t ZeroFillDevice(deviceNo_t device, length_t total_size)
 }
 
 /**
- * @fn              ResetScheduleAndData(pus11Env_t *pus11_env)
+ * @fn              ResetScheduleAndData(pus11Schedule_t *schedule)
  * @brief           This function reset schedule and data file (filling them with zeros)
- * @param[in,out]   pus11_env PUS11 environment
+ * @param[in,out]   schedule Subschedule
  * @retval          #RET_ERROR if write in FS has encountered an error
  * @retval          #RET_SUCCESSFUL else
  */
-static returnCode_t ResetScheduleAndData(pus11Env_t *pus11_env)
+static returnCode_t ResetScheduleAndData(pus11Schedule_t *schedule)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
     // Check parameter(s)
-    if (pus11_env != NULL)
+    if (schedule != NULL)
     {
         // Zero fill schedule file
-        return_value = ZeroFillDevice(pus11_env->dev_pus11_schedule, SCHEDULE_SIZE);
+        return_value = ZeroFillDevice(schedule->dev_schedule, SCHEDULE_SIZE);
         if (return_value == RET_SUCCESSFUL)
         {
             // Zero fill data file
-            return_value = ZeroFillDevice(pus11_env->dev_pus11_data, PUS11_DATA_TABLE_SIZE);
+            return_value = ZeroFillDevice(schedule->dev_data, PUS11_DATA_TABLE_SIZE);
         }
     }
 
@@ -661,28 +748,28 @@ static returnCode_t ResetScheduleAndData(pus11Env_t *pus11_env)
 }
 
 /**
- * @fn              ReadTableInfo(pus11Env_t *pus11_env, pus11DataTableInfo_t *pus11_table_info)
+ * @fn              ReadTableInfo(pus11Schedule_t *schedule, pus11DataTableInfo_t *pus11_table_info)
  * @brief           Get PUS11 info from data table
- * @param[in,out]   pus11_env PUS11 environment
+ * @param[in,out]   schedule Subschedule
  * @param[out]      pus11_table_info Infos from pus11 table
  * @retval          #RET_INVALID_PARAM if a pointer is null
  * @retval          #RET_ERROR if write in FS has encountered an error
  * @retval          #RET_SUCCESSFUL else
  */
-static returnCode_t ReadTableInfo(pus11Env_t *pus11_env, pus11DataTableInfo_t *pus11_table_info)
+static returnCode_t ReadTableInfo(pus11Schedule_t *schedule, pus11DataTableInfo_t *pus11_table_info)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
     // Check parameter(s)
-    if ((pus11_env != NULL) && (pus11_table_info != NULL))
+    if ((schedule != NULL) && (pus11_table_info != NULL))
     {
         length_t origin = 0u;
         // Move the read/write pointer to the beginning (where the info table is located)
-        returnCode_t test_fs = DeviceIoctl(pus11_env->dev_pus11_data, IOCTL_FS_SEEK, &origin, sizeof(origin));
+        returnCode_t test_fs = DeviceIoctl(schedule->dev_data, IOCTL_FS_SEEK, &origin, sizeof(origin));
         if (test_fs == RET_SUCCESSFUL)
         {
             // Then read the info table
-            test_fs = DeviceRead(pus11_env->dev_pus11_data, (data_t)pus11_table_info, PUS11_DATA_TABLE_INFO_SIZE);
+            test_fs = DeviceRead(schedule->dev_data, (data_t)pus11_table_info, PUS11_DATA_TABLE_INFO_SIZE);
             if (test_fs != RET_SUCCESSFUL)
             {
                 return_value = RET_ERROR;
@@ -702,28 +789,28 @@ static returnCode_t ReadTableInfo(pus11Env_t *pus11_env, pus11DataTableInfo_t *p
 }
 
 /**
- * @fn              WriteTableInfo(pus11Env_t *pus11_env, pus11DataTableInfo_t *pus11_table_info)
+ * @fn              WriteTableInfo(pus11Schedule_t *schedule, pus11DataTableInfo_t *pus11_table_info)
  * @brief           Set PUS11 info from data table
- * @param[in,out]   pus11_env PUS11 environment
+ * @param[in,out]   schedule Subschedule
  * @param[in]       pus11_table_info Infos for pus11 table
  * @retval          #RET_INVALID_PARAM if a pointer is null
  * @retval          #RET_ERROR if write in FS has encountered an error
  * @retval          #RET_SUCCESSFUL else
  */
-static returnCode_t WriteTableInfo(pus11Env_t *pus11_env, pus11DataTableInfo_t *pus11_table_info)
+static returnCode_t WriteTableInfo(pus11Schedule_t *schedule, pus11DataTableInfo_t *pus11_table_info)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
     // Check parameter(s)
-    if ((pus11_env != NULL) && (pus11_table_info != NULL))
+    if ((schedule != NULL) && (pus11_table_info != NULL))
     {
         length_t origin = 0u;
         // Move the read/write pointer to the beginning (where the info table is located)
-        returnCode_t test_fs = DeviceIoctl(pus11_env->dev_pus11_data, IOCTL_FS_SEEK, &origin, sizeof(origin));
+        returnCode_t test_fs = DeviceIoctl(schedule->dev_data, IOCTL_FS_SEEK, &origin, sizeof(origin));
         if (test_fs == RET_SUCCESSFUL)
         {
             // Then write the info table
-            test_fs = DeviceWrite(pus11_env->dev_pus11_data, (data_t)pus11_table_info, PUS11_DATA_TABLE_INFO_SIZE);
+            test_fs = DeviceWrite(schedule->dev_data, (data_t)pus11_table_info, PUS11_DATA_TABLE_INFO_SIZE);
             if (test_fs != RET_SUCCESSFUL)
             {
                 return_value = RET_ERROR;
@@ -743,31 +830,31 @@ static returnCode_t WriteTableInfo(pus11Env_t *pus11_env, pus11DataTableInfo_t *
 }
 
 /**
- * @fn              ReadDataFromTable(pus11Env_t *pus11_env, pus11Data_t *pus11_data, pus11DataIndex_t data_index)
+ * @fn              ReadDataFromTable(pus11Schedule_t *schedule, pus11Data_t *pus11_data, pus11DataIndex_t data_index)
  * @brief           Get PUS11 data from data table
- * @param[in,out]   pus11_env PUS11 environment
+ * @param[in,out]   schedule Subschedule (schedule + data table devices)
  * @param[out]      pus11_data Data from pus11 table
  * @param[in]       data_index Data index
  * @retval          #RET_INVALID_PARAM if a pointer is null
  * @retval          #RET_ERROR if write in FS has encountered an error
  * @retval          #RET_SUCCESSFUL else
  */
-static returnCode_t ReadDataFromTable(pus11Env_t *pus11_env, pus11Data_t *pus11_data, pus11DataIndex_t data_index)
+static returnCode_t ReadDataFromTable(pus11Schedule_t *schedule, pus11Data_t *pus11_data, pus11DataIndex_t data_index)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
     // Check parameter(s)
-    if ((pus11_env != NULL) && (pus11_data != NULL))
+    if ((schedule != NULL) && (pus11_data != NULL))
     {
         // Move the read/write pointer to the desired data field
         length_t offset = PUS11_DATA_TABLE_INFO_SIZE + (data_index * PUS11_MAXIMUM_DATA_SIZE); // cppcheck-suppress misra-c2012-10.7; False positive,
                                                                                                // there is no wider type arithmetic conversion,
                                                                                                // (data_index * PUS11_MAXIMUM_DATA_SIZE) is a uint32_t
-        returnCode_t test_fs = DeviceIoctl(pus11_env->dev_pus11_data, IOCTL_FS_SEEK, &offset, sizeof(offset));
+        returnCode_t test_fs = DeviceIoctl(schedule->dev_data, IOCTL_FS_SEEK, &offset, sizeof(offset));
         if (test_fs == RET_SUCCESSFUL)
         {
             // Then read data in table
-            test_fs = DeviceRead(pus11_env->dev_pus11_data, (data_t)pus11_data, PUS11_MAXIMUM_DATA_SIZE);
+            test_fs = DeviceRead(schedule->dev_data, (data_t)pus11_data, PUS11_MAXIMUM_DATA_SIZE);
             if (test_fs != RET_SUCCESSFUL)
             {
                 return_value = RET_ERROR;
@@ -787,31 +874,31 @@ static returnCode_t ReadDataFromTable(pus11Env_t *pus11_env, pus11Data_t *pus11_
 }
 
 /**
- * @fn              WriteDataToTable(pus11Env_t *pus11_env, pus11Data_t *pus11_data)
+ * @fn              WriteDataToTable(pus11Schedule_t *schedule, pus11Data_t *pus11_data, pus11DataIndex_t data_index)
  * @brief           Set PUS11 data from data table
- * @param[in,out]   pus11_env PUS11 environment
+ * @param[in,out]   schedule Subschedule
  * @param[in]       pus11_data Data for pus11 table
  * @param[in]       data_index Data index
  * @retval          #RET_INVALID_PARAM if a pointer is null
  * @retval          #RET_ERROR if write in FS has encountered an error
  * @retval          #RET_SUCCESSFUL else
  */
-static returnCode_t WriteDataToTable(pus11Env_t *pus11_env, pus11Data_t *pus11_data, pus11DataIndex_t data_index)
+static returnCode_t WriteDataToTable(pus11Schedule_t *schedule, pus11Data_t *pus11_data, pus11DataIndex_t data_index)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
     // Check parameter(s)
-    if ((pus11_env != NULL) && (pus11_data != NULL))
+    if ((schedule != NULL) && (pus11_data != NULL))
     {
         // Move the read/write pointer to the desired data field
         length_t offset = PUS11_DATA_TABLE_INFO_SIZE + (data_index * PUS11_MAXIMUM_DATA_SIZE); // cppcheck-suppress misra-c2012-10.7; False positive,
                                                                                                // there is no wider type arithmetic conversion,
                                                                                                // (data_index * PUS11_MAXIMUM_DATA_SIZE) is a uint32_t
-        returnCode_t test_fs = DeviceIoctl(pus11_env->dev_pus11_data, IOCTL_FS_SEEK, &offset, sizeof(offset));
+        returnCode_t test_fs = DeviceIoctl(schedule->dev_data, IOCTL_FS_SEEK, &offset, sizeof(offset));
         if (test_fs == RET_SUCCESSFUL)
         {
             // Then write data in table
-            test_fs = DeviceWrite(pus11_env->dev_pus11_data, (data_t)pus11_data, PUS11_MAXIMUM_DATA_SIZE);
+            test_fs = DeviceWrite(schedule->dev_data, (data_t)pus11_data, PUS11_MAXIMUM_DATA_SIZE);
             if (test_fs != RET_SUCCESSFUL)
             {
                 return_value = RET_ERROR;

@@ -23,6 +23,7 @@
 /******************************* Include Files *******************************/
 
 #include "pus_types.h"
+#include "utils/schedule_routing.h"
 
 /***************************** Macros Definitions ****************************/
 
@@ -92,19 +93,30 @@ typedef struct
 ASSERT_SIZE(pus11DataTable_t, PUS11_DATA_TABLE_SIZE)
 
 /**
+ * @struct  pus11Schedule_t
+ * @brief   One PUS11 subschedule
+ */
+typedef struct
+{
+    fileNo_t fil_schedule;   /**< @brief File where the subschedule table is stored */
+    fileNo_t fil_data;       /**< @brief File where the subschedule data table is stored */
+    deviceNo_t dev_schedule; /**< @brief Device for the subschedule table */
+    deviceNo_t dev_data;     /**< @brief Device for the subschedule data table */
+} pus11Schedule_t;
+
+/**
  * @struct  pus11Env_t
  * @brief   Struct type for pus11 environment
  */
 typedef struct
 {
-    pusStatus_t status;            /**< @brief PUS11 environment status */
-    pus11Status_t pus11_status;    /**< @brief PUS11 status */
-    bufferNo_t buffer_delayed_tc;  /**< @brief Buffer where the delayed TC will be pushed */
-    deviceNo_t dev_delayed_tc;     /**< @brief Device bound to the delayed TC buffer */
-    fileNo_t fil_pus11_schedule;   /**< @brief File where the pus11 schedule is stored */
-    fileNo_t fil_pus11_data;       /**< @brief File where the pus11 data table is stored */
-    deviceNo_t dev_pus11_schedule; /**< @brief Device bound to the pus11 schedule */
-    deviceNo_t dev_pus11_data;     /**< @brief Device bound to the pus11 data table */
+    pusStatus_t status;                       /**< @brief PUS11 environment status */
+    pus11Status_t pus11_status;               /**< @brief PUS11 status */
+    bufferNo_t buffer_delayed_tc;             /**< @brief Buffer where the delayed TC will be pushed */
+    deviceNo_t dev_delayed_tc;                /**< @brief Device bound to the delayed TC buffer */
+    uint32_t nb_schedules;                    /**< @brief Number of subschedules */
+    pus11Schedule_t *schedules;               /**< @brief Subschedules (index 0 = highest priority) */
+    const pus11RoutingTable_t *routing_table; /**< @brief Routing subschedule table */
 } pus11Env_t;
 
 /*************************** Variables Declarations **************************/
@@ -115,7 +127,9 @@ typedef struct
  * @fn          InitS11(pus11Env_t *pus11_env)
  * @brief       This function initialises a pus11 environment
  * @param[in]   pus11_env PUS11 environment used for configuration
- * @retval      #RET_SUCCESSFUL always
+ * @retval      #RET_INVALID_PARAM if a pointer is NULL or if wrong routing table
+ * @retval      #RET_ERROR if a subschedule or the TC buffer cannot be opened
+ * @retval      #RET_SUCCESSFUL else
  */
 extern returnCode_t InitS11(pus11Env_t *pus11_env);
 
@@ -163,7 +177,7 @@ extern returnCode_t ExecuteS11SS2(void *env, pusTC_t *tc, pusTM_t *tm, pusExecut
  * @param[out]      tm TM that will be sent
  * @param[out]      error_code Indicates which error has been encountered for S11SS3 TM
  * @retval          #RET_INVALID_PARAM if a pointer is NULL
- * @retval          #RET_NOT_AVAILABLE if cannot reset the schedule
+ * @retval          #RET_NOT_AVAILABLE if a schedule could not be reset
  * @retval          #RET_SUCCESSFUL else
  */
 extern returnCode_t ExecuteS11SS3(void *env, pusTC_t *tc, pusTM_t *tm, pusExecutionError_t *error_code);
