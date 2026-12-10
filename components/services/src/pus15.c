@@ -336,10 +336,11 @@ returnCode_t AddTmToPacketStore(pus15Env_t *pus15_env, pusTM_t *tm)
 }
 
 /**
- * @fn RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index)
- * @brief Remove entry from the packet store at the specified index (marking it as unavailable)
+ * @fn RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index, pusTM_t *tm)
+ * @brief Remove entry from the packet store at the specified index
  * @param[in,out] pus15_env PUS15 environment
  * @param[in] index Index of the entry to remove
+ * @param[in,out] tm TM that we are removing
  * @retval #RET_INVALID_PARAM if pus15_env is NULL
  * @retval #RET_INVALID_PARAM if PUS15 is not initialized
  * @retval #RET_SUCCESSFUL else
@@ -353,8 +354,8 @@ static returnCode_t RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index
         // Check if pus15 is initialized
         if (pus15_env->status == PUS_INITIALIZED)
         {
-            pus15PacketStoreEntry_t entry = { 0 };
-            return_value                  = GetEntryAtIndex(pus15_env, &entry, index);
+            pus15PacketStoreEntry_t entry          = { 0 };
+            pus15PacketStoreEntry_t previous_entry = { 0 };
 
             if (return_value == RET_SUCCESSFUL)
             {
@@ -373,32 +374,86 @@ static returnCode_t RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index
 }
 
 /**
- * @fn    RemoveTmFromPacketStore(pus15Env_t *pus15_env, pus15Index_t index) (ajouter la tm en in out)
- * @brief Remove TM packet from the packet store at the specified index (remove the entry and update the linked list)
+ * @fn GetPreviousEntryAtIndex(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *previous_entry, pus15PacketStoreEntry_t *entry, pus15Index_t index)
+ * @brief Get the previous entry and the entry at index in the linked list.
  * @param[in,out] pus15_env PUS15 environment
+ * @param[in,out] previous_entry Previous entry
+ * @param[in,out] entry Entry at index
  * @param[in] index Index of the TM packet to remove
  * @retval #RET_INVALID_PARAM if pus15_env is NULL
  * @retval #RET_INVALID_PARAM if PUS15 is not initialized
  * @retval #RET_SUCCESSFUL else
  */
-static RemoveTmFromPacketStore(pus15Env_t *pus15_env, pus15Index_t index)
+static returnCode_t GetPreviousEntryAtIndex(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *previous_entry, pus15PacketStoreEntry_t *entry,
+                                            pus15Index_t index)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
+    // Check parameters
     if ((pus15_env != NULL) && (index < PUS15_MAXIMUM_PACKET_STORE_LENGTH))
     {
         // Check if pus15 is initialized
         if (pus15_env->status == PUS_INITIALIZED)
         {
-        }
-    }
-    else
-    {
-        return_value = RET_INVALID_PARAM;
-    }
+            // Get the packet store index info
+            pus15PacketStoreInfo_t packet_store_info = { 0 };
+            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
 
-    return return_value;
+            if (return_value == RET_SUCCESSFUL && packet_store_info.status == PUS15_PACKET_STORE_ENABLED)
+            {
+                // Retrieve the Index of the oldest packet store index entry
+                pus15Index_t ind = packet_store_info.oldest_entry_index;
+
+                // Retrieve the Entry at current_index in order to check if status is available
+                // and next is the index we are looking for.
+                do
+                {
+                    // Move the read/write pointer to the desired data field
+                    length_t offset = sizeof(pus15PacketStoreInfo_t) + (ind * sizeof(pus15PacketStoreEntry_t));
+                    return_value    = DeviceIoctl(pus15_env->dev_pus15_data, IOCTL_FS_SEEK, &offset, sizeof(offset));
+
+                    if (return_value == RET_SUCCESSFUL)
+                    {
+                        // Then read data in table
+                        return_value = DeviceRead(pus15_env->dev_pus15_data, (data_t)previous_entry, sizeof(pus15PacketStoreEntry_t));
+                        if (return_value != RET_SUCCESSFUL)
+                        {
+                            return_value = RET_ERROR;
+                        }
+
+                        if (previous_entry->status == PUS15_ENTRY_STATUS_UNAVAILABLE)
+                        {
+                            return_value = RET_ERROR;
+                        }
+                    }
+
+                    ind = previous_entry->next;
+                } while ((ind != index));
+
+                // Move the read/write pointer to the entry we want to remove
+                length_t offset = sizeof(pus15PacketStoreInfo_t) + (ind * sizeof(pus15PacketStoreEntry_t));
+                return_value    = DeviceIoctl(pus15_env->dev_pus15_data, IOCTL_FS_SEEK, &offset, sizeof(offset));
+
+                if (return_value == RET_SUCCESSFUL)
+                {
+                    // Then read data in table
+                    return_value = DeviceRead(pus15_env->dev_pus15_data, (data_t)entry, sizeof(pus15PacketStoreEntry_t));
+                    if (return_value != RET_SUCCESSFUL)
+                    {
+                        return_value = RET_ERROR;
+                    }
+                }
+            }
+        }
+        else
+        {
+            return_value = RET_INVALID_PARAM;
+        }
+
+        return return_value;
+    }
 }
+
 /**
  * @fn             SetPacketStoreStatus(pus15Env_t *pus15_env, pus15PacketStoreStatus_t new_status)
  * @brief          Function that sets the PUS15 packet store status
