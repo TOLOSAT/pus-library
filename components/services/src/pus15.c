@@ -345,7 +345,7 @@ returnCode_t AddTmToPacketStore(pus15Env_t *pus15_env, pusTM_t *tm)
  * @retval #RET_INVALID_PARAM if PUS15 is not initialized
  * @retval #RET_SUCCESSFUL else
  */
-static returnCode_t RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index)
+static returnCode_t RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index, pusTM_t *tm)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
@@ -356,12 +356,26 @@ static returnCode_t RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index
         {
             pus15PacketStoreEntry_t entry          = { 0 };
             pus15PacketStoreEntry_t previous_entry = { 0 };
+            pus15Index_t previous_entry_index      = 0;
+
+            // Retrieve the entry to be deleted and its previous entry
+            return_value = GetPreviousEntryAtIndex(pus15_env, &previous_entry, &entry, index, &previous_entry_index);
 
             if (return_value == RET_SUCCESSFUL)
             {
                 // Mark the entry as unavailable
                 entry.status = PUS15_ENTRY_STATUS_UNAVAILABLE;
                 return_value = SetEntryAtIndex(pus15_env, &entry, index);
+
+                // Copy the TM of the entry in the inout parameter
+                if (tm != NULL)
+                {
+                    (void)memcpy(tm, entry.raw_data, sizeof(pusTM_t));
+                }
+
+                // Remove the packet store entry from the linked list
+                previous_entry.next = entry.next;
+                return_value        = SetEntryAtIndex(pus15_env, &previous_entry, previous_entry_index);
             }
         }
     }
@@ -374,18 +388,20 @@ static returnCode_t RemoveEntryAtIndex(pus15Env_t *pus15_env, pus15Index_t index
 }
 
 /**
- * @fn GetPreviousEntryAtIndex(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *previous_entry, pus15PacketStoreEntry_t *entry, pus15Index_t index)
+ * @fn GetPreviousEntryAtIndex(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *previous_entry, pus15PacketStoreEntry_t *entry, pus15Index_t index,
+ * pus15Index_t *previous_index)
  * @brief Get the previous entry and the entry at index in the linked list.
  * @param[in,out] pus15_env PUS15 environment
  * @param[in,out] previous_entry Previous entry
  * @param[in,out] entry Entry at index
  * @param[in] index Index of the TM packet to remove
+ * @param[in,out] previous_index Index of the previous entry
  * @retval #RET_INVALID_PARAM if pus15_env is NULL
  * @retval #RET_INVALID_PARAM if PUS15 is not initialized
  * @retval #RET_SUCCESSFUL else
  */
 static returnCode_t GetPreviousEntryAtIndex(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *previous_entry, pus15PacketStoreEntry_t *entry,
-                                            pus15Index_t index)
+                                            pus15Index_t index, pus15Index_t *previous_index)
 {
     returnCode_t return_value = RET_SUCCESSFUL;
 
@@ -427,7 +443,8 @@ static returnCode_t GetPreviousEntryAtIndex(pus15Env_t *pus15_env, pus15PacketSt
                         }
                     }
 
-                    ind = previous_entry->next;
+                    previous_index = ind;
+                    ind            = previous_entry->next;
                 } while ((ind != index));
 
                 // Move the read/write pointer to the entry we want to remove
