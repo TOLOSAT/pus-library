@@ -36,16 +36,10 @@
 
 /***************************** Types Definitions *****************************/
 
-/**
- * @struct  pus11RoutingKey_t
- * @brief PUS11 routing key type (APID + PUS service + PUS subservice)
- */
+/** @brief PUS11 routing key type (APID + PUS service + PUS subservice) */
 typedef uint32_t pus11RoutingKey_t;
 
-/**
- * @struct  pus11SchedId_t
- * @brief PUS11 schedule priority id (0 is the highest priority)
- */
+/** @brief PUS11 schedule priority id (0 is the highest priority) */
 typedef uint8_t pus11SchedId_t;
 
 /**
