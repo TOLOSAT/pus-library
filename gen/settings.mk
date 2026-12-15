@@ -96,14 +96,14 @@ endif
 endif
 
 # Checks if the right compiler is used
-CC_TARGETED_VERSION = 10.3.1
+CC_TARGETED_VERSION = 16.2.1
 CC_VERSION = $(shell $(CC) -dumpversion)
 COMPILER_WARNING_EXECEPTIONS = help clean verif doc format print-% \
 	config menuconfig savedefconfig %_defconfig pre-build
 ifneq ($(findstring n, $(MAKEFLAGS)), n)
 ifeq ($(filter $(COMPILER_WARNING_EXECEPTIONS),$(MAKECMDGOALS)),)
 ifneq ($(CC_VERSION), $(CC_TARGETED_VERSION))
-$(error Wrong compiler is installed. arm-none-eabi-gcc v10.3.1 is required)
+$(error Wrong compiler is installed. arm-none-eabi-gcc v16.2.1 is required)
 endif
 endif
 endif
