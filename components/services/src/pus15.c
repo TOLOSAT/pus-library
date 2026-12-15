@@ -300,7 +300,7 @@ returnCode_t AddTmToPacketStore(pus15Env_t *pus15_env, pusTM_t *tm)
         {
             // Get the packet store index info
             pus15PacketStoreInfo_t packet_store_info = { 0 };
-            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_index_info);
+            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
 
             if (return_value == RET_SUCCESSFUL && packet_store_info.status == PUS15_PACKET_STORE_ENABLED)
             {
@@ -322,6 +322,7 @@ returnCode_t AddTmToPacketStore(pus15Env_t *pus15_env, pusTM_t *tm)
 
                     if (return_value == RET_SUCCESSFUL)
                     {
+                        InsertEntryInLinkedList(pus15_env, &new_entry, &new_entry_index);
                     }
                 }
             }
@@ -492,7 +493,7 @@ static returnCode_t SetPacketStoreStatus(pus15Env_t *pus15_env, pus15PacketStore
         {
             // Get the packet store index info
             pus15PacketStoreInfo_t packet_store_info = { 0 };
-            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_index_info);
+            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
             // Set PUS15 status
             packet_store_info.status = new_status;
             return_value             = SetPacketStoreInfo(pus15_env, &packet_store_info);
@@ -531,7 +532,7 @@ static returnCode_t SetPacketStoreType(pus15Env_t *pus15_env, pus15PacketStoreTy
         {
             // Get the packet store index info
             pus15PacketStoreInfo_t packet_store_info = { 0 };
-            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_index_info);
+            return_value                             = GetPacketStoreInfo(pus15_env, &packet_store_info);
             // Set PUS15 type
             packet_store_info.type = new_type;
             return_value           = SetPacketStoreInfo(pus15_env, &packet_store_info);
@@ -609,7 +610,7 @@ static returnCode_t ResetIndexAndData(pus15Env_t *pus15_env)
         if (return_value == RET_SUCCESSFUL)
         {
             // Initialize the packet store info
-            pus15PacketStoreInfo_t packet_store_index_info = { id                       = "MAIN",
+            pus15PacketStoreInfo_t packet_store_info = { id                       = "MAIN",
                                                                type                     = PUS15_PACKET_STORE_TYPE_CIRCULAR,
                                                                status                   = PUS15_PACKET_STORE_DISABLED,
                                                                by_time_retrieval_status = PUS15_BY_TIME_RETRIEVAL_DISABLED,
@@ -618,9 +619,9 @@ static returnCode_t ResetIndexAndData(pus15Env_t *pus15_env)
                                                                write_cursor             = 0u,
                                                                oldest_entry             = NULL };
 
-            pus15_env->packet_store.packet_store_index_info = packet_store_index_info;
+            pus15_env->packet_store.packet_store_info = packet_store_info;
 
-            return_value = SetPacketStoreInfo(pus15_env, &packet_store_index_info);
+            return_value = SetPacketStoreInfo(pus15_env, &packet_store_info);
         }
     }
 
@@ -747,7 +748,8 @@ returnCode_t ExecuteS15SS9(void *env, pusTC_t *tc, pusTM_t *tm, pusExecutionErro
                 {
                     if (current_entry->timestamp >= from_time)
                     {
-                        pusTM_t tm = current_entry->data;
+                        pusTM_t tm = { 0 };
+                        (void)memcpy(&tm, current_entry->raw_data, sizeof(pusTM_t));
                         // Send the TM to the TmSender via his specified buffer (TM_RETRIEVAL)
                         return_value = DeviceWrite(&pus15_env->dev_tm_retrieval, (data_t)&tm, TM_MAX_SIZE);
                     }
