@@ -208,18 +208,18 @@ returnCode_t AllocateDataSlot(pus15Env_t *pus15_env, pus15PacketStoreInfo_t *ind
         {
             pus15Index_t current_write_index = packet_store_info.write_index;
 
+            // Packet store is not full, we can look for the next available slot
+            pus15PacketStoreEntry_t packet_store_entry = { 0 };
+            return_value                               = GetEntryAtIndex(pus15_env, &packet_store_entry, current_write_index);
+
             // Check if the packet store is full
             if (packet_store_info.nb_data < PUS15_MAXIMUM_PACKET_STORE_LENGTH)
             {
-                // Packet store is not full, we can look for the next available slot
-                pus15PacketStoreEntry_t packet_store_entry = { 0 };
-                return_value                               = GetEntryAtIndex(pus15_env, &packet_store_entry, current_write_index);
-
                 if (return_value == RET_SUCCESSFUL)
                 {
                     // Find a new slot if current slot is not available (PUS15_ENTRY_STATUS_UNAVAILABLE)
                     // while avoiding infinite loops by checking if we have looped back to the original write index
-                    while ((return_value == RET_SUCCESSFUL) && (packet_store_entry.status == PUS15_ENTRY_STATUS_UNAVAILABLE)
+                    while ((return_value == RET_SUCCESSFUL) && (packet_store_entry.status != PUS15_ENTRY_STATUS_UNAVAILABLE)
                            && (current_write_index != packet_store_info.write_index))
                     {
                         if (current_write_index == PUS15_MAXIMUM_PACKET_STORE_LENGTH)
@@ -237,7 +237,7 @@ returnCode_t AllocateDataSlot(pus15Env_t *pus15_env, pus15PacketStoreInfo_t *ind
             else
             {
                 // Packet store is full, we need to check the type of packet store
-                if ((current_write_index != packet_store_info.write_index) && (packet_store_entry.status == PUS15_DATA_AVAILABLE))
+                if ((current_write_index != packet_store_info.write_index) && (packet_store_entry.status == PUS15_ENTRY_STATUS_UNAVAILABLE))
                 {
                     if (index_info->type == PUS15_PACKET_STORE_TYPE_BOUNDED)
                     {
@@ -272,8 +272,15 @@ returnCode_t AllocateDataSlot(pus15Env_t *pus15_env, pus15PacketStoreInfo_t *ind
     return return_value;
 }
 
-// pseudo code for insertion in linked list by timestamp
-// start at oldest_entry_index,
+/**
+ * @fn InsertEntryAtIndex(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *new_entry, pus15Index_t *new_entry_index)
+ * @brief Insert a new entry in the linked list (comparing items by timestamp)
+ *
+ * @param[in,out] pus15_env PUS15 environment
+ * @param[in,out] new_entry Entry to insert
+ * @param[in,out] new_entry_index Index of the entry to insert
+ * @return returnCode_t
+ */
 returnCode_t InsertEntryInLinkedList(pus15Env_t *pus15_env, pus15PacketStoreEntry_t *new_entry, pus15Index_t *new_entry_index)
 {
     returnCode_t return_value                = RET_SUCCESSFUL;
@@ -287,7 +294,43 @@ returnCode_t InsertEntryInLinkedList(pus15Env_t *pus15_env, pus15PacketStoreEntr
 
     return_value = GetEntryAtIndex(pus15_env, &current_entry, current_index);
 
-    // TODO Traverse the linked list to find the correct position based on timestamp
+    if (return_value == RET_SUCCESSFUL)
+    {
+        // Traverse the linked list to find the correct position based on timestamp
+        while (new_entry->timestamp < current_entry.timestamp)
+        {
+            if (return_value == RET_SUCCESSFUL)
+            {
+                // Go to the next entry
+                current_index = current_entry.next;
+                return_value  = GetEntryAtIndex(pus15_env, &current_entry, current_index);
+            }
+        }
+
+        // Allocate a data slot for the new entry
+        return_value = AllocateDataSlot(pus15_env, &packet_store_info, new_entry_index);
+
+        if (return_value == RET_SUCCESSFUL)
+        {
+            // Update previous entry next
+            new_entry->next    = current_entry.next;
+            current_entry.next = new_entry_index;
+
+            // Update both entries in the linked list
+            return_value = SetEntryAtIndex(pus15_env, &current_entry, current_index);
+
+            if (return_value == RET_SUCCESSFUL)
+            {
+                return_value = SetEntryAtIndex(pus15_env, new_entry, new_entry_index);
+            }
+        }
+    }
+    else
+    {
+        return_value = RET_INVALID_PARAM;
+    }
+
+    return return_value;
 }
 
 returnCode_t AddTmToPacketStore(pus15Env_t *pus15_env, pusTM_t *tm)
@@ -611,13 +654,13 @@ static returnCode_t ResetIndexAndData(pus15Env_t *pus15_env)
         {
             // Initialize the packet store info
             pus15PacketStoreInfo_t packet_store_info = { id                       = "MAIN",
-                                                               type                     = PUS15_PACKET_STORE_TYPE_CIRCULAR,
-                                                               status                   = PUS15_PACKET_STORE_DISABLED,
-                                                               by_time_retrieval_status = PUS15_BY_TIME_RETRIEVAL_DISABLED,
-                                                               length                   = PUS15_MAXIMUM_PACKET_STORE_LENGTH,
-                                                               nb_entries               = 0u,
-                                                               write_cursor             = 0u,
-                                                               oldest_entry             = NULL };
+                                                         type                     = PUS15_PACKET_STORE_TYPE_CIRCULAR,
+                                                         status                   = PUS15_PACKET_STORE_DISABLED,
+                                                         by_time_retrieval_status = PUS15_BY_TIME_RETRIEVAL_DISABLED,
+                                                         length                   = PUS15_MAXIMUM_PACKET_STORE_LENGTH,
+                                                         nb_entries               = 0u,
+                                                         write_cursor             = 0u,
+                                                         oldest_entry             = NULL };
 
             pus15_env->packet_store.packet_store_info = packet_store_info;
 
