@@ -307,9 +307,6 @@ returnCode_t InsertEntryInLinkedList(pus15Env_t *pus15_env, pus15PacketStoreEntr
             }
         }
 
-        // Allocate a data slot for the new entry
-        return_value = AllocateDataSlot(pus15_env, &packet_store_info, new_entry_index);
-
         if (return_value == RET_SUCCESSFUL)
         {
             // Update previous entry next
